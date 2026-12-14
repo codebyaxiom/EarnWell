@@ -1,0 +1,55 @@
+import 'package:earnwell/core/utils/currency_formatter.dart';
+import 'package:earnwell/core/utils/time_manila.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  group('CurrencyFormatter', () {
+    test('formats PHP and USD integer centavos without floating-point drift', () {
+      expect(CurrencyFormatter.formatCentavos(0), '₱0.00');
+      expect(CurrencyFormatter.formatCentavos(2000000), '₱20,000.00');
+      expect(CurrencyFormatter.formatCentavos(123456789), '₱1,234,567.89');
+      expect(
+        CurrencyFormatter.formatCentavos(4995, currencyCode: 'USD'),
+        r'$49.95',
+      );
+    });
+
+    test('supports negative, explicit positive sign, and privacy masking', () {
+      expect(CurrencyFormatter.formatCentavos(-15050), '-₱150.50');
+      expect(
+        CurrencyFormatter.formatCentavos(50000, showSign: true),
+        '+₱500.00',
+      );
+      expect(
+        CurrencyFormatter.formatCentavos(0, showSign: true),
+        '₱0.00',
+      );
+      expect(
+        CurrencyFormatter.formatCentavos(2000000, hideAmounts: true),
+        '••••',
+      );
+    });
+  });
+
+  group('TimeManila', () {
+    test('anchors timestamps explicitly to +08:00 regardless of UTC rollover', () {
+      // 2026-12-14 18:30:15.042 UTC == 2026-12-15 02:30:15.042 +08:00
+      final sampleUtc = DateTime.utc(2026, 12, 14, 18, 30, 15, 42);
+      expect(
+        TimeManila.nowManilaIso(clockUtc: sampleUtc),
+        '2026-12-15T02:30:15.042+08:00',
+      );
+      expect(TimeManila.todayManilaYmd(clockUtc: sampleUtc), '2026-12-15');
+    });
+
+    test('computes deterministic calendar days between YYYY-MM-DD dates', () {
+      expect(TimeManila.daysBetweenYmd('2026-12-15', '2026-12-30'), 15);
+      expect(TimeManila.daysBetweenYmd('2026-12-30', '2026-12-15'), -15);
+      expect(TimeManila.daysBetweenYmd('2026-12-15', '2026-12-15'), 0);
+      expect(
+        () => TimeManila.daysBetweenYmd('2026-02-30', '2026-03-01'),
+        throwsFormatException,
+      );
+    });
+  });
+}

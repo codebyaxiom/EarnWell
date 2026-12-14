@@ -1,0 +1,40 @@
+name: EarnWell CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  mobile-verify:
+    name: Flutter Analyze & Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17 LTS
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Flutter stable
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          flutter-version: "3.47.5"
+          cache: true
+
+      - name: Install Flutter packages
+        run: flutter pub get
+
+      - name: Run static analyzer
+        run: flutter analyze
+
+      - name: Run Flutter unit & widget tests
+        run: flutter test
