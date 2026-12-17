@@ -337,4 +337,147 @@ void main() {
       expect(day2.dailyLimitCentavos, 39000);
     });
   });
+
+  group('RecurringScheduleHelper & Flexible Loans', () {
+    test('filters monthly bills by cycle cutoff window while including perPayday and excluding flexibleLoan', () {
+      const due20 = RecurringItemModel(
+        id: 'b20',
+        userId: 'local_owner',
+        name: 'GLoan',
+        itemType: RecurringItemType.manualLoan,
+        amountCentavos: 250000,
+        dueDay: 20,
+        billingFrequency: BillingFrequency.monthly,
+        updatedAt: now,
+      );
+      const due5 = RecurringItemModel(
+        id: 'b5',
+        userId: 'local_owner',
+        name: 'Water',
+        itemType: RecurringItemType.manualBill,
+        amountCentavos: 60000,
+        dueDay: 5,
+        billingFrequency: BillingFrequency.monthly,
+        updatedAt: now,
+      );
+      const everyPayday = RecurringItemModel(
+        id: 'bp',
+        userId: 'local_owner',
+        name: 'Allowance Support',
+        itemType: RecurringItemType.manualBill,
+        amountCentavos: 100000,
+        billingFrequency: BillingFrequency.perPayday,
+        updatedAt: now,
+      );
+      const familyLoan = RecurringItemModel(
+        id: 'fl',
+        userId: 'local_owner',
+        name: 'Mom',
+        itemType: RecurringItemType.flexibleLoan,
+        amountCentavos: 0,
+        principalCentavos: 1000000,
+        updatedAt: now,
+      );
+
+      expect(
+        RecurringScheduleHelper.isDueInCycle(
+          due20,
+          startDate: '2026-12-15',
+          nextPaydayDate: '2026-12-30',
+        ),
+        isTrue,
+      );
+      expect(
+        RecurringScheduleHelper.isDueInCycle(
+          due5,
+          startDate: '2026-12-15',
+          nextPaydayDate: '2026-12-30',
+        ),
+        isFalse,
+      );
+      expect(
+        RecurringScheduleHelper.isDueInCycle(
+          everyPayday,
+          startDate: '2026-12-15',
+          nextPaydayDate: '2026-12-30',
+        ),
+        isTrue,
+      );
+      expect(
+        RecurringScheduleHelper.isDueInCycle(
+          familyLoan,
+          startDate: '2026-12-15',
+          nextPaydayDate: '2026-12-30',
+        ),
+        isFalse,
+      );
+    });
+
+    test('PaydayAllocator rejects flexible_loan and caps LeftoverStrategy.payFlexibleLoan with savings overflow', () {
+      const familyLoan = RecurringItemModel(
+        id: 'fl',
+        userId: 'local_owner',
+        name: 'Mom',
+        itemType: RecurringItemType.flexibleLoan,
+        amountCentavos: 0,
+        principalCentavos: 1000000,
+        updatedAt: now,
+      );
+
+      expect(
+        () => PaydayAllocator.allocate(
+          const PaydayAllocationRequest(
+            netIncomeCentavos: 1000000,
+            manualBillsAndLoans: <RecurringItemModel>[familyLoan],
+          ),
+        ),
+        throwsArgumentError,
+      );
+
+      final plan = PaydayAllocator.allocate(
+        PaydayAllocationRequest(
+          netIncomeCentavos: 1000000,
+          savingsGoals: defaultGoals(),
+          leftoverStrategy: LeftoverStrategy.payFlexibleLoan,
+          previousLeftoverNeedsCentavos: 80000,
+          previousLeftoverFunCentavos: 40000, // PHP 1,200 total leftover
+          leftoverFlexibleLoanRemainingCentavos: 50000, // Only PHP 500 left
+        ),
+      );
+      expect(plan.flexibleLoanPaydownCentavos, 50000);
+      expect(plan.sweepToSavingsCentavos, 70000);
+      expect(plan.savingsBudgetCentavos, 270000); // 200,000 + 70,000 overflow
+    });
+
+    test('ExtraIncomeAllocator routes flexibleLoan chunk and sends overflow to savings', () {
+      const cycle = PaydayCycleModel(
+        id: 'c1',
+        userId: 'local_owner',
+        cycleLabel: 'Dec 15',
+        cadence: PayCadence.semiMonthly,
+        startDate: '2026-12-15',
+        nextPaydayDate: '2026-12-30',
+        netIncomeCentavos: 2000000,
+        needsBudgetCentavos: 600000,
+        funBudgetCentavos: 180000,
+        bucketBudgetCentavos: 180000,
+        savingsBudgetCentavos: 240000,
+        updatedAt: now,
+      );
+
+      final plan = ExtraIncomeAllocator.allocateExtra(
+        amountCentavos: 500000,
+        mode: ExtraIncomeMode.flexibleLoan,
+        activeCycle: cycle,
+        savingsGoals: defaultGoals(),
+        bucketListItems: const <BucketListItemModel>[],
+        targetFlexibleLoanRemainingCentavos: 300000,
+      );
+      expect(plan.needsDeltaCentavos, 0);
+      expect(plan.funDeltaCentavos, 0);
+      expect(plan.flexibleLoanDeltaCentavos, 300000);
+      expect(plan.savingsDeltaCentavos, 200000);
+      expect(plan.savingsAllocation.totalAllocatedCentavos, 200000);
+    });
+  });
 }

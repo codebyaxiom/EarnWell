@@ -276,4 +276,107 @@ void main() {
       '₱400.00',
     );
   });
+
+  testWidgets('Smart monthly due-date window, Family/flexible loan chunk pay, and Snowball nudge work cleanly',
+      (WidgetTester tester) async {
+    // Seed a monthly loan due on day 20 (in window 15..30), a monthly bill due on day 5 (out of window),
+    // and 1/1 monthly loan to verify Debt-Freed Snowball on final payment.
+    await controller.saveRecurringItem(
+      name: 'GLoan Final',
+      itemType: RecurringItemType.manualLoan,
+      amountCentavos: 200000,
+      dueDay: 20,
+      totalInstallments: 1,
+      paidInstallments: 0,
+      billingFrequency: BillingFrequency.monthly,
+    );
+    await controller.saveRecurringItem(
+      name: 'Water Bill',
+      itemType: RecurringItemType.manualBill,
+      amountCentavos: 50000,
+      dueDay: 5,
+      billingFrequency: BillingFrequency.monthly,
+    );
+
+    await tester.pumpWidget(EarnWellApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    // Water Bill (due day 5) should not show in Today's due-soon bills during Dec 15..30.
+    expect(find.text('Water Bill'), findsNothing);
+    expect(find.text('GLoan Final'), findsOneWidget);
+
+    await tapVisible(tester, find.byKey(const Key('nav-allocate')));
+
+    // Verify Payday Wizard auto-checks GLoan Final (due 20) and leaves Water Bill (due 5) unchecked.
+    await tapVisible(tester, find.byKey(const Key('allocate-new-payday-btn')));
+    expect(find.text('Due day 20 · Due this cutoff'), findsOneWidget);
+    expect(find.text('Due day 5 · Next cutoff (optional)'), findsOneWidget);
+
+    final gLoanCheckbox = tester.widget<CheckboxListTile>(
+      find.ancestor(
+        of: find.text('GLoan Final'),
+        matching: find.byType(CheckboxListTile),
+      ),
+    );
+    final waterCheckbox = tester.widget<CheckboxListTile>(
+      find.ancestor(
+        of: find.text('Water Bill'),
+        matching: find.byType(CheckboxListTile),
+      ),
+    );
+    expect(gLoanCheckbox.value, isTrue);
+    expect(waterCheckbox.value, isFalse);
+
+    // Dismiss wizard sheet.
+    Navigator.of(tester.element(find.byKey(const Key('payday-confirm-btn')))).pop();
+    await tester.pumpAndSettle();
+
+    // Add a Family / flexible loan for Mom (PHP 10,000 owed).
+    await tapVisible(tester, find.byKey(const Key('allocate-add-recurring-btn')));
+    await tapVisible(
+      tester,
+      find.byKey(const Key('recurring-type-flexible-loan')),
+    );
+    await tester.enterText(
+      find.byKey(const Key('recurring-name-input')),
+      'Ate Maria',
+    );
+    await tester.enterText(
+      find.byKey(const Key('recurring-principal-input')),
+      '10000',
+    );
+    await tapVisible(tester, find.byKey(const Key('recurring-save-btn')));
+
+    expect(find.text('Ate Maria'), findsOneWidget);
+    expect(find.text('₱10,000.00 left'), findsOneWidget);
+
+    // Pay off GLoan Final (1 of 1) -> Debt-Freed Snowball card appears!
+    final gLoanRow = find.ancestor(
+      of: find.text('GLoan Final'),
+      matching: find.byType(Card),
+    );
+    await tapVisible(
+      tester,
+      find.descendant(of: gLoanRow, matching: find.text('Mark paid')),
+    );
+    expect(find.byKey(const Key('allocate-snowball-card')), findsOneWidget);
+
+    // Pay a PHP 2,500 chunk toward Ate Maria using Snowball card button.
+    await tapVisible(tester, find.byKey(const Key('allocate-snowball-pay-btn')));
+    await tester.enterText(
+      find.byKey(const Key('flexible-chunk-amount-input')),
+      '2500',
+    );
+    await tapVisible(tester, find.byKey(const Key('flexible-chunk-save-btn')));
+
+    final updatedMaria = controller.flexibleLoans
+        .firstWhere((l) => l.name == 'Ate Maria');
+    expect(updatedMaria.paidCentavos, 250000);
+    expect(updatedMaria.remainingBalanceCentavos, 750000);
+    expect(find.text('₱7,500.00 left'), findsOneWidget);
+
+    // Confirm Ate Maria is absent from TodayScreen's priority bills list.
+    await tapVisible(tester, find.byKey(const Key('nav-today')));
+    expect(find.text('Ate Maria'), findsNothing);
+  });
 }

@@ -54,6 +54,46 @@ abstract final class TimeManila {
     return '$year-$month-$day';
   }
 
+  /// Returns true when a recurring monthly [dueDay] (1..31, clamped to each
+  /// month's final day for short months like February) falls inside
+  /// `[startYmd, nextPaydayYmd)`.
+  static bool isDueDayInCycleWindow({
+    required int dueDay,
+    required String startYmd,
+    required String nextPaydayYmd,
+  }) {
+    if (dueDay < 1 || dueDay > 31) {
+      throw ArgumentError.value(
+        dueDay,
+        'dueDay',
+        'Due day must be between 1 and 31.',
+      );
+    }
+
+    final start = _parseStrictYmd(startYmd);
+    final end = _parseStrictYmd(nextPaydayYmd);
+    final endExclusive =
+        end.isAfter(start) ? end : start.add(const Duration(days: 1));
+
+    var year = start.year;
+    var month = start.month;
+    while (year < endExclusive.year ||
+        (year == endExclusive.year && month <= endExclusive.month)) {
+      final lastDayOfMonth = DateTime.utc(year, month + 1, 0).day;
+      final clampedDay = dueDay > lastDayOfMonth ? lastDayOfMonth : dueDay;
+      final candidate = DateTime.utc(year, month, clampedDay);
+      if (!candidate.isBefore(start) && candidate.isBefore(endExclusive)) {
+        return true;
+      }
+      month++;
+      if (month > 12) {
+        month = 1;
+        year++;
+      }
+    }
+    return false;
+  }
+
   static DateTime _parseStrictYmd(String ymd) {
     final match = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(ymd.trim());
     if (match == null) {

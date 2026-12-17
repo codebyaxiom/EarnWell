@@ -6,7 +6,8 @@ const Object _unset = Object();
 enum RecurringItemType {
   salaryDeduction('salary_deduction'),
   manualBill('manual_bill'),
-  manualLoan('manual_loan');
+  manualLoan('manual_loan'),
+  flexibleLoan('flexible_loan');
 
   const RecurringItemType(this.dbValue);
   final String dbValue;
@@ -18,6 +19,26 @@ enum RecurringItemType {
         value,
         'value',
         'Unknown RecurringItemType',
+      ),
+    );
+  }
+}
+
+enum BillingFrequency {
+  monthly('monthly'),
+  perPayday('per_payday'),
+  flexible('flexible');
+
+  const BillingFrequency(this.dbValue);
+  final String dbValue;
+
+  static BillingFrequency fromDbValue(String value) {
+    return BillingFrequency.values.firstWhere(
+      (e) => e.dbValue == value,
+      orElse: () => throw ArgumentError.value(
+        value,
+        'value',
+        'Unknown BillingFrequency',
       ),
     );
   }
@@ -49,12 +70,14 @@ enum LeftoverStrategy {
   sweepToSavings,
   rollover,
   fresh,
+  payFlexibleLoan,
 }
 
 enum ExtraIncomeMode {
   standard('standard'),
   savingsOnly('savings_only'),
-  custom('custom');
+  custom('custom'),
+  flexibleLoan('flexible_loan');
 
   const ExtraIncomeMode(this.dbValue);
   final String dbValue;
@@ -69,6 +92,12 @@ enum ExtraIncomeMode {
       ),
     );
   }
+}
+
+enum FlexibleLoanPaymentSource {
+  externalCash,
+  funMoney,
+  savingsGoal,
 }
 
 enum SavingsGoalType {
@@ -163,11 +192,18 @@ class RecurringItemModel {
     this.totalInstallments,
     this.paidInstallments = 0,
     this.isActive = true,
+    BillingFrequency? billingFrequency,
+    this.principalCentavos,
+    this.paidCentavos = 0,
+    this.priority = 1,
     required this.updatedAt,
     this.serverUpdatedAt,
     this.deletedAt,
     this.syncStatus = 'dirty',
-  });
+  }) : billingFrequency = billingFrequency ??
+            (itemType == RecurringItemType.flexibleLoan
+                ? BillingFrequency.flexible
+                : BillingFrequency.monthly);
 
   final String id;
   final String userId;
@@ -178,10 +214,16 @@ class RecurringItemModel {
   final int? totalInstallments;
   final int paidInstallments;
   final bool isActive;
+  final BillingFrequency billingFrequency;
+  final int? principalCentavos;
+  final int paidCentavos;
+  final int priority;
   final String updatedAt;
   final String? serverUpdatedAt;
   final String? deletedAt;
   final String syncStatus;
+
+  bool get isFlexibleLoan => itemType == RecurringItemType.flexibleLoan;
 
   /// Remaining installment count when [totalInstallments] is set, clamped at 0.
   int? get remainingInstallments {
@@ -193,6 +235,34 @@ class RecurringItemModel {
     return remaining < 0 ? 0 : remaining;
   }
 
+  /// Remaining principal balance for flexible loans, clamped between 0 and principal.
+  int get remainingBalanceCentavos {
+    final principal = principalCentavos;
+    if (principal == null || principal <= 0) {
+      return 0;
+    }
+    final remaining = principal - paidCentavos;
+    if (remaining < 0) return 0;
+    if (remaining > principal) return principal;
+    return remaining;
+  }
+
+  /// Paydown progress ratio in `[0.0, 1.0]` for flexible loans.
+  double get flexibleProgress {
+    final principal = principalCentavos;
+    if (principal == null || principal <= 0) {
+      return 0.0;
+    }
+    return (paidCentavos / principal).clamp(0.0, 1.0);
+  }
+
+  /// True when all installments or flexible principal balance have been settled.
+  bool get isPaidOff => isFlexibleLoan
+      ? (principalCentavos != null && paidCentavos >= principalCentavos!) ||
+          !isActive
+      : (totalInstallments != null && paidInstallments >= totalInstallments!) ||
+          !isActive;
+
   Map<String, Object?> toMap() => <String, Object?>{
         'id': id,
         'user_id': userId,
@@ -203,6 +273,10 @@ class RecurringItemModel {
         'total_installments': totalInstallments,
         'paid_installments': paidInstallments,
         'is_active': isActive ? 1 : 0,
+        'billing_frequency': billingFrequency.dbValue,
+        'principal_centavos': principalCentavos,
+        'paid_centavos': paidCentavos,
+        'priority': priority,
         'updated_at': updatedAt,
         'server_updated_at': serverUpdatedAt,
         'deleted_at': deletedAt,
@@ -210,16 +284,26 @@ class RecurringItemModel {
       };
 
   factory RecurringItemModel.fromMap(Map<String, Object?> map) {
+    final itemType = RecurringItemType.fromDbValue(map['item_type']! as String);
+    final rawFrequency = map['billing_frequency'] as String?;
     return RecurringItemModel(
       id: map['id']! as String,
       userId: map['user_id']! as String,
       name: map['name']! as String,
-      itemType: RecurringItemType.fromDbValue(map['item_type']! as String),
+      itemType: itemType,
       amountCentavos: map['amount_centavos']! as int,
       dueDay: map['due_day'] as int?,
       totalInstallments: map['total_installments'] as int?,
       paidInstallments: (map['paid_installments'] as int?) ?? 0,
       isActive: ((map['is_active'] as int?) ?? 1) == 1,
+      billingFrequency: rawFrequency != null
+          ? BillingFrequency.fromDbValue(rawFrequency)
+          : (itemType == RecurringItemType.flexibleLoan
+              ? BillingFrequency.flexible
+              : BillingFrequency.monthly),
+      principalCentavos: map['principal_centavos'] as int?,
+      paidCentavos: (map['paid_centavos'] as int?) ?? 0,
+      priority: (map['priority'] as int?) ?? 1,
       updatedAt: map['updated_at']! as String,
       serverUpdatedAt: map['server_updated_at'] as String?,
       deletedAt: map['deleted_at'] as String?,
@@ -237,6 +321,10 @@ class RecurringItemModel {
     Object? totalInstallments = _unset,
     int? paidInstallments,
     bool? isActive,
+    BillingFrequency? billingFrequency,
+    Object? principalCentavos = _unset,
+    int? paidCentavos,
+    int? priority,
     String? updatedAt,
     Object? serverUpdatedAt = _unset,
     Object? deletedAt = _unset,
@@ -254,6 +342,107 @@ class RecurringItemModel {
           : totalInstallments as int?,
       paidInstallments: paidInstallments ?? this.paidInstallments,
       isActive: isActive ?? this.isActive,
+      billingFrequency: billingFrequency ?? this.billingFrequency,
+      principalCentavos: identical(principalCentavos, _unset)
+          ? this.principalCentavos
+          : principalCentavos as int?,
+      paidCentavos: paidCentavos ?? this.paidCentavos,
+      priority: priority ?? this.priority,
+      updatedAt: updatedAt ?? this.updatedAt,
+      serverUpdatedAt: identical(serverUpdatedAt, _unset)
+          ? this.serverUpdatedAt
+          : serverUpdatedAt as String?,
+      deletedAt:
+          identical(deletedAt, _unset) ? this.deletedAt : deletedAt as String?,
+      syncStatus: syncStatus ?? this.syncStatus,
+    );
+  }
+}
+
+class RecurringPaymentModel {
+  const RecurringPaymentModel({
+    required this.id,
+    required this.userId,
+    required this.cycleId,
+    required this.recurringItemId,
+    required this.amountCentavos,
+    this.status = 'paid',
+    this.paidAt,
+    this.note,
+    required this.updatedAt,
+    this.serverUpdatedAt,
+    this.deletedAt,
+    this.syncStatus = 'dirty',
+  });
+
+  final String id;
+  final String userId;
+  final String cycleId;
+  final String recurringItemId;
+  final int amountCentavos;
+  final String status;
+  final String? paidAt;
+  final String? note;
+  final String updatedAt;
+  final String? serverUpdatedAt;
+  final String? deletedAt;
+  final String syncStatus;
+
+  Map<String, Object?> toMap() => <String, Object?>{
+        'id': id,
+        'user_id': userId,
+        'cycle_id': cycleId,
+        'recurring_item_id': recurringItemId,
+        'amount_centavos': amountCentavos,
+        'status': status,
+        'paid_at': paidAt,
+        'note': note,
+        'updated_at': updatedAt,
+        'server_updated_at': serverUpdatedAt,
+        'deleted_at': deletedAt,
+        'sync_status': syncStatus,
+      };
+
+  factory RecurringPaymentModel.fromMap(Map<String, Object?> map) {
+    return RecurringPaymentModel(
+      id: map['id']! as String,
+      userId: map['user_id']! as String,
+      cycleId: map['cycle_id']! as String,
+      recurringItemId: map['recurring_item_id']! as String,
+      amountCentavos: map['amount_centavos']! as int,
+      status: (map['status'] as String?) ?? 'paid',
+      paidAt: map['paid_at'] as String?,
+      note: map['note'] as String?,
+      updatedAt: map['updated_at']! as String,
+      serverUpdatedAt: map['server_updated_at'] as String?,
+      deletedAt: map['deleted_at'] as String?,
+      syncStatus: (map['sync_status'] as String?) ?? 'dirty',
+    );
+  }
+
+  RecurringPaymentModel copyWith({
+    String? id,
+    String? userId,
+    String? cycleId,
+    String? recurringItemId,
+    int? amountCentavos,
+    String? status,
+    Object? paidAt = _unset,
+    Object? note = _unset,
+    String? updatedAt,
+    Object? serverUpdatedAt = _unset,
+    Object? deletedAt = _unset,
+    String? syncStatus,
+  }) {
+    return RecurringPaymentModel(
+      id: id ?? this.id,
+      userId: userId ?? this.userId,
+      cycleId: cycleId ?? this.cycleId,
+      recurringItemId: recurringItemId ?? this.recurringItemId,
+      amountCentavos: amountCentavos ?? this.amountCentavos,
+      status: status ?? this.status,
+      paidAt: identical(paidAt, _unset) ? this.paidAt : paidAt as String?,
+      note: identical(note, _unset) ? this.note : note as String?,
       updatedAt: updatedAt ?? this.updatedAt,
       serverUpdatedAt: identical(serverUpdatedAt, _unset)
           ? this.serverUpdatedAt

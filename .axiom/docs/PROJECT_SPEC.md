@@ -18,7 +18,7 @@ tags:
 
 # EarnWell: Living Specification & Architectural Blueprint
 
-> **Status:** Phase 3 Turn 2 Complete (`Allocate` & `Goals` Verified) - Ready for Phase 3 Turn 3 (`Insights`, Settings & Notifications)  
+> **Status:** Phase 3 Turn 2+ Complete (Smart Monthly Window + Flexible Loans, Schema v2) - Ready for Phase 3 Turn 3 (`Insights`, Settings & Notifications)  
 > **Author:** Jerald (`codebyaxiom`)  
 > **Workspace:** `D:\Projects\mobile_projects\EarnWell`  
 > **Android Package ID:** `com.axiom.earnwell`  
@@ -60,13 +60,14 @@ flowchart TD
 ## 2. Core Budgeting Mechanics & 4-Pillar Mobile UX
 
 ### 2.1 Income, Loans, Deficits & Leftovers
-* **Payslip Deductions vs. Manual Bills & Loans:**
+* **Payslip Deductions vs. Manual Bills & Loans vs. Flexible Family Loans:**
   - `salary_deduction` (SSS/Pag-IBIG/GSIS loans) renders on payday as a collapsed Payslip Confirmation Checklist; confirming records a `recurring_payments` row and advances `paid_installments` (`8 of 12 payments left`) without double-deducting from Net Pay.
-  - `manual_bill` and `manual_loan` subtract off the top in Step 1, track `due_day`, and maintain loan payment countdowns.
-* **Cadence & Mid-Cycle Extra Income:** Supports `semi_monthly` (15th & 30th default), `monthly`, `biweekly`, and `weekly`. Side hustles or bonuses attach via `income_entries` (`source_type = 'extra'`) without closing the active cycle (`100% Savings`, `50/30/20`, or `Custom`).
-* **Deficit Guard & 3-Way Leftover Engine:**
+  - `manual_bill` and `manual_loan` track `billing_frequency` (`monthly | per_payday`), `due_day`, and loan payment countdowns. Smart Due-Date Window auto-checks monthly items in the Payday Wizard and `Today` due strip only when their `due_day` falls inside `[start_date, next_payday_date)` (while `per_payday` checks every cycle).
+  - `flexible_loan` (informal loans from loved ones/family) tracks `principal_centavos`, `paid_centavos`, and `priority`. It is excluded from mandatory payday deductions, Deficit Guard, and due reminders, and accepts chunk payments from Payday Leftovers, Extra Income (`allocation_mode = 'flexible_loan'`), direct `+ Pay chunk` (`externalCash | funMoney | savingsGoal`), or the Debt-Freed Snowball card when fixed `manual_loan` balances finish.
+* **Cadence & Mid-Cycle Extra Income:** Supports `semi_monthly` (15th & 30th default), `monthly`, `biweekly`, and `weekly`. Side hustles or bonuses attach via `income_entries` (`source_type = 'extra'`) without closing the active cycle (`100% Savings`, `50/30/20`, `Custom`, or `Pay flexible loan` with excess flowing to Savings).
+* **Deficit Guard & 4-Way Leftover Engine:**
   - When `bills_and_loans > net_income`, show an explicit shortfall warning (defer a bill or tap a savings goal) and floor the 50/30/20 remainder at `0`.
-  - When closing a cycle with leftover `Needs` or `Fun Money`, prompt 1-tap choice: `Sweep to Savings` (default), `Rollover to Next Cycle`, or `Start Fresh`.
+  - When closing a cycle with leftover `Needs` or `Fun Money`, prompt 1-tap choice: `Sweep to Savings` (default), `Rollover to Next Cycle`, `Start Fresh`, or `Pay flexible loan` (when active family loans exist; caps at remaining balance and sweeps overflow to Savings).
 
 ### 2.2 Start-of-Day Daily Spendable Formula
 Applies strictly to the `Needs` bucket (`Fun Money` stays isolated):
@@ -128,10 +129,10 @@ erDiagram
 
 ### Table Summary (1:1 SQLite WAL & Supabase PostgreSQL)
 1. **`users`**: `id`, `email` (UNIQUE lowercase), `display_name`, `password_hash`, `token_version` (INT DEFAULT 1), `currency_code` (`'PHP'`), `created_at`, `updated_at`.
-2. **`recurring_items`**: `id`, `user_id`, `name`, `item_type` (`salary_deduction | manual_bill | manual_loan`), `amount_centavos`, `due_day`, `total_installments`, `paid_installments`, `is_active`, `updated_at`, `server_updated_at`, `deleted_at`.
+2. **`recurring_items`**: `id`, `user_id`, `name`, `item_type` (`salary_deduction | manual_bill | manual_loan | flexible_loan`), `amount_centavos`, `due_day`, `total_installments`, `paid_installments`, `is_active`, `billing_frequency` (`monthly | per_payday | flexible`), `principal_centavos`, `paid_centavos`, `priority`, `updated_at`, `server_updated_at`, `deleted_at`.
 3. **`payday_cycles`**: `id`, `user_id`, `cycle_label`, `cadence`, `start_date`, `next_payday_date`, `net_income_centavos`, `bills_reserved_centavos`, `needs_pct`, `wants_pct`, `savings_pct`, `fun_wants_pct`, `needs_budget_centavos`, `fun_budget_centavos`, `bucket_budget_centavos`, `savings_budget_centavos`, `unassigned_savings_centavos`, `rollover_centavos`, `status` (`active | closed`), `updated_at`, `server_updated_at`, `deleted_at`.
-4. **`income_entries`**: `id`, `user_id`, `cycle_id` (FK), `title`, `source_type` (`salary | extra`), `amount_centavos`, `allocation_mode`, `received_at`, `updated_at`, `server_updated_at`, `deleted_at`.
-5. **`recurring_payments`**: `id`, `user_id`, `cycle_id` (FK), `recurring_item_id` (FK), `amount_centavos`, `status` (`paid | deferred`), `paid_at`, `updated_at`, `server_updated_at`, `deleted_at`.
+4. **`income_entries`**: `id`, `user_id`, `cycle_id` (FK), `title`, `source_type` (`salary | extra`), `amount_centavos`, `allocation_mode` (`standard | savings_only | custom | flexible_loan`), `received_at`, `updated_at`, `server_updated_at`, `deleted_at`.
+5. **`recurring_payments`**: `id`, `user_id`, `cycle_id` (FK), `recurring_item_id` (FK), `amount_centavos`, `status` (`paid | deferred`), `paid_at`, `note`, `updated_at`, `server_updated_at`, `deleted_at`.
 6. **`savings_goals`**: `id`, `user_id`, `name`, `goal_type` (`emergency | sinking | investment | custom`), `target_centavos`, `current_centavos`, `target_date`, `allocation_weight`, `is_active`, `sort_order`, `updated_at`, `server_updated_at`, `deleted_at`.
 7. **`savings_transactions`**: `id`, `user_id`, `goal_id` (FK nullable), `cycle_id` (FK nullable), `tx_type` (`payday_split | sweep | manual_deposit | withdrawal | deficit_cover`), `amount_centavos`, `note`, `tx_date`, `updated_at`, `server_updated_at`, `deleted_at`.
 8. **`bucket_list_items`**: `id`, `user_id`, `title`, `item_type` (`item | travel`), `target_centavos`, `funded_centavos`, `priority`, `target_date`, `reference_url`, `local_image_path` (local-only), `cooling_off_until`, `status` (`active | ready | purchased | archived`), `updated_at`, `server_updated_at`, `deleted_at`.
@@ -173,8 +174,8 @@ erDiagram
 | Field | Value |
 | :--- | :--- |
 | **Current Phase** | Phase 3 (Turn 3) - `Insights`, Settings, 6 Local Notifications, Biometric/PIN & JSON Backup (Next) |
-| **Last Completed** | Phase 3 Turn 2 complete: live `Allocate` screen (Payday Split Wizard with 3-Way Leftover Prompt, Payslip Deductions checklist, Deficit Guard, Extra Income allocator, and Recurring CRUD) and live `Goals` screen (Savings ON/OFF auto-rebalance, deposits/withdrawals, Unassigned Savings sweep, custom goals, and Bucket List priority waterfall with 7-day cooling-off + Ready-to-Buy), `flutter analyze` (0 issues), and 34/34 Flutter tests passing. |
-| **Test Pass Rate** | 34 / 34 Flutter Tests (`core_utils` 5, `database_schema` 3, `app_shell` 1, `savings_and_bucket` 6, `payday_and_daily_spendable` 7, `quick_entry_parser` 3, `budget_repository` 1, `phase3_turn1_ui` 4, `phase3_turn2_ui` 4) \| 0 Analyze Issues \| 100% Vault Audit |
+| **Last Completed** | Smart Monthly Due-Date Window + Flexible/Family Loans (`flexible_loan`, SQLite v1->v2 migration, 4-Way Leftover Engine, `ExtraIncomeMode.flexibleLoan`, `+ Pay chunk`, Debt-Freed Snowball nudge) implemented atop Phase 3 Turn 2; `flutter analyze` (0 issues), 41/41 Flutter tests passing (`EmDashesAcrossDartFiles=0`). |
+| **Test Pass Rate** | 41 / 41 Flutter Tests (`core_utils` 6, `database_schema` 4, `app_shell` 1, `savings_and_bucket` 6, `payday_and_daily_spendable` 10, `quick_entry_parser` 3, `budget_repository` 2, `phase3_turn1_ui` 4, `phase3_turn2_ui` 5) \| 0 Analyze Issues \| 100% Vault Audit |
 | **Active Ports** | Backend Dev: `3011` \| Isolated Test: `3111` |
 | **Blockers** | None |
 

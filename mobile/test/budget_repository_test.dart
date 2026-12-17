@@ -180,5 +180,112 @@ void main() {
           .fold<int>(0, (sum, row) => sum + (row['amount_centavos']! as int));
       expect(unassignedSum, 994000);
     });
+
+    test('supports flexible family loan chunk payments, leftover paydown, extra income overflow, and final installment payoff', () async {
+      final monthlyLoan = await repo.upsertRecurringItem(
+        name: 'GLoan',
+        itemType: RecurringItemType.manualLoan,
+        amountCentavos: 300000,
+        dueDay: 20,
+        totalInstallments: 6,
+        paidInstallments: 5,
+      );
+      final momLoan = await repo.upsertRecurringItem(
+        name: 'Mom',
+        itemType: RecurringItemType.flexibleLoan,
+        amountCentavos: 0,
+        principalCentavos: 500000, // PHP 5,000 owed
+      );
+
+      final start1 = await repo.startPaydayCycle(
+        cycleLabel: 'Dec 15 Cutoff',
+        cadence: PayCadence.semiMonthly,
+        startDate: '2026-12-15',
+        nextPaydayDate: '2026-12-30',
+        netIncomeCentavos: 2000000,
+        confirmedManualBillsAndLoans: <RecurringItemModel>[monthlyLoan],
+        markManualBillsPaidOnStart: false,
+        nowIso: '2026-12-15T08:00:00.000+08:00',
+      );
+      // Verify flexible loan was NOT subtracted off the top.
+      expect(start1.cycle.billsReservedCentavos, 300000);
+
+      // Final installment marks GLoan paid off and returns true.
+      final paidOffNow = await repo.markRecurringItemPaidInCycle(
+        cycleId: start1.cycle.id,
+        item: monthlyLoan,
+        nowIso: '2026-12-15T09:00:00.000+08:00',
+      );
+      expect(paidOffNow, isTrue);
+
+      // Seed savings goal deposit and test chunk from Fun Money + Savings Goal.
+      await repo.recordFlexibleLoanChunkPayment(
+        cycleId: start1.cycle.id,
+        loanId: momLoan.id,
+        amountCentavos: 100000, // PHP 1,000 from Fun Money
+        source: FlexibleLoanPaymentSource.funMoney,
+        nowIso: '2026-12-15T10:00:00.000+08:00',
+      );
+      final goals = await repo.listSavingsGoals();
+      final ef = goals.firstWhere((g) => g.goalType == SavingsGoalType.emergency);
+      await repo.recordFlexibleLoanChunkPayment(
+        cycleId: start1.cycle.id,
+        loanId: momLoan.id,
+        amountCentavos: 50000, // PHP 500 from Emergency Fund
+        source: FlexibleLoanPaymentSource.savingsGoal,
+        sourceSavingsGoalId: ef.id,
+        nowIso: '2026-12-15T11:00:00.000+08:00',
+      );
+
+      final snap = await repo.getDailySpendableSnapshot(todayYmd: '2026-12-15');
+      expect(snap!.funSpentInCycleCentavos, 100000);
+
+      final goalsAfterChunk = await repo.listSavingsGoals();
+      final efAfter =
+          goalsAfterChunk.firstWhere((g) => g.id == ef.id);
+      expect(efAfter.currentCentavos, ef.currentCentavos - 50000);
+
+      // Extra income PHP 4,500 -> Mom only has PHP 3,500 left, so PHP 1,000 overflows to Savings.
+      final extraRes = await repo.addExtraIncome(
+        cycleId: start1.cycle.id,
+        title: 'Year-end bonus',
+        amountCentavos: 450000,
+        mode: ExtraIncomeMode.flexibleLoan,
+        targetFlexibleLoanId: momLoan.id,
+        nowIso: '2026-12-15T14:00:00.000+08:00',
+      );
+      expect(extraRes.plan.flexibleLoanDeltaCentavos, 350000);
+      expect(extraRes.plan.savingsDeltaCentavos, 100000);
+
+      final momAfter = (await repo.listRecurringItems(activeOnly: false))
+          .firstWhere((i) => i.id == momLoan.id);
+      expect(momAfter.paidCentavos, 500000);
+      expect(momAfter.remainingBalanceCentavos, 0);
+      expect(momAfter.isActive, isFalse);
+      expect(momAfter.isPaidOff, isTrue);
+
+      final paymentHistory = await repo.listRecurringPaymentsForItem(momLoan.id);
+      expect(paymentHistory.length, 3);
+
+      // Start second cycle using LeftoverStrategy.payFlexibleLoan on a second flexible loan.
+      final siblingLoan = await repo.upsertRecurringItem(
+        name: 'Ate Maria',
+        itemType: RecurringItemType.flexibleLoan,
+        amountCentavos: 0,
+        principalCentavos: 200000,
+      );
+      final start2 = await repo.startPaydayCycle(
+        cycleLabel: 'Dec 30 Cutoff',
+        cadence: PayCadence.semiMonthly,
+        startDate: '2026-12-30',
+        nextPaydayDate: '2027-01-15',
+        netIncomeCentavos: 2000000,
+        leftoverStrategy: LeftoverStrategy.payFlexibleLoan,
+        leftoverFlexibleLoanId: siblingLoan.id,
+        nowIso: '2026-12-30T08:00:00.000+08:00',
+      );
+      expect(start2.plan.flexibleLoanPaydownCentavos, 200000);
+      expect(start2.plan.sweepToSavingsCentavos, greaterThan(0));
+    });
   });
 }

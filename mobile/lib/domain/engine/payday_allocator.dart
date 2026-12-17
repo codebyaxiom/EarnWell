@@ -1,8 +1,35 @@
 import 'dart:math';
 
+import '../../core/utils/time_manila.dart';
 import '../models/budget_models.dart';
 import 'bucket_list_allocator.dart';
 import 'savings_rebalancer.dart';
+
+/// Determines which priority recurring bills and loans belong in a given payday
+/// cycle window `[startDate, nextPaydayDate)`.
+abstract final class RecurringScheduleHelper {
+  static bool isDueInCycle(
+    RecurringItemModel item, {
+    required String startDate,
+    required String nextPaydayDate,
+  }) {
+    if (!item.isActive || item.deletedAt != null || item.isFlexibleLoan) {
+      return false;
+    }
+    if (item.billingFrequency == BillingFrequency.perPayday) {
+      return true;
+    }
+    final dueDay = item.dueDay;
+    if (dueDay == null) {
+      return true;
+    }
+    return TimeManila.isDueDayInCycleWindow(
+      dueDay: dueDay,
+      startYmd: startDate,
+      nextPaydayYmd: nextPaydayDate,
+    );
+  }
+}
 
 class PaydayAllocationRequest {
   const PaydayAllocationRequest({
@@ -18,6 +45,7 @@ class PaydayAllocationRequest {
     this.leftoverStrategy = LeftoverStrategy.none,
     this.previousLeftoverNeedsCentavos = 0,
     this.previousLeftoverFunCentavos = 0,
+    this.leftoverFlexibleLoanRemainingCentavos = 0,
     this.deficitCoverFromSavingsCentavos = 0,
   });
 
@@ -33,6 +61,7 @@ class PaydayAllocationRequest {
   final LeftoverStrategy leftoverStrategy;
   final int previousLeftoverNeedsCentavos;
   final int previousLeftoverFunCentavos;
+  final int leftoverFlexibleLoanRemainingCentavos;
   final int deficitCoverFromSavingsCentavos;
 }
 
@@ -54,6 +83,7 @@ class PaydayAllocationPlan {
     required this.bucketBudgetCentavos,
     required this.savingsBudgetCentavos,
     required this.sweepToSavingsCentavos,
+    required this.flexibleLoanPaydownCentavos,
     required this.rolloverCentavos,
     required this.unassignedSavingsCentavos,
     required this.confirmedManualBillsAndLoans,
@@ -79,6 +109,7 @@ class PaydayAllocationPlan {
   final int bucketBudgetCentavos;
   final int savingsBudgetCentavos;
   final int sweepToSavingsCentavos;
+  final int flexibleLoanPaydownCentavos;
   final int rolloverCentavos;
   final int unassignedSavingsCentavos;
   final List<RecurringItemModel> confirmedManualBillsAndLoans;
@@ -96,6 +127,7 @@ class ExtraIncomeAllocationPlan {
     required this.funDeltaCentavos,
     required this.bucketDeltaCentavos,
     required this.savingsDeltaCentavos,
+    required this.flexibleLoanDeltaCentavos,
     required this.unassignedSavingsDeltaCentavos,
     required this.bucketAllocation,
     required this.savingsAllocation,
@@ -107,6 +139,7 @@ class ExtraIncomeAllocationPlan {
   final int funDeltaCentavos;
   final int bucketDeltaCentavos;
   final int savingsDeltaCentavos;
+  final int flexibleLoanDeltaCentavos;
   final int unassignedSavingsDeltaCentavos;
   final BucketListAllocationResult bucketAllocation;
   final SavingsAllocationResult savingsAllocation;
@@ -202,6 +235,11 @@ abstract final class PaydayAllocator {
           'so it is never double-deducted from net pay.',
         );
       }
+      if (item.itemType == RecurringItemType.flexibleLoan) {
+        throw ArgumentError(
+          'Flexible loan "${item.name}" must not be deducted off the top from payday income.',
+        );
+      }
     }
     for (final item in req.payslipDeductions) {
       if (item.itemType != RecurringItemType.salaryDeduction) {
@@ -237,12 +275,21 @@ abstract final class PaydayAllocator {
     );
 
     var sweepToSavings = 0;
+    var flexibleLoanPaydown = 0;
     var rolloverNeeds = 0;
     var rolloverFun = 0;
     switch (req.leftoverStrategy) {
       case LeftoverStrategy.sweepToSavings:
         sweepToSavings =
             req.previousLeftoverNeedsCentavos + req.previousLeftoverFunCentavos;
+      case LeftoverStrategy.payFlexibleLoan:
+        final totalLeftover =
+            req.previousLeftoverNeedsCentavos + req.previousLeftoverFunCentavos;
+        flexibleLoanPaydown = min(
+          totalLeftover,
+          max(0, req.leftoverFlexibleLoanRemainingCentavos),
+        );
+        sweepToSavings = totalLeftover - flexibleLoanPaydown;
       case LeftoverStrategy.rollover:
         rolloverNeeds = req.previousLeftoverNeedsCentavos;
         rolloverFun = req.previousLeftoverFunCentavos;
@@ -306,6 +353,7 @@ abstract final class PaydayAllocator {
       bucketBudgetCentavos: bucketBudget,
       savingsBudgetCentavos: savingsBudget,
       sweepToSavingsCentavos: sweepToSavings,
+      flexibleLoanPaydownCentavos: flexibleLoanPaydown,
       rolloverCentavos: rolloverNeeds + rolloverFun,
       unassignedSavingsCentavos: unassignedSavings,
       confirmedManualBillsAndLoans: manualBills,
@@ -328,12 +376,41 @@ abstract final class ExtraIncomeAllocator {
     int? customNeedsPct,
     int? customWantsPct,
     int? customSavingsPct,
+    int? targetFlexibleLoanRemainingCentavos,
   }) {
     if (amountCentavos < 0) {
       throw ArgumentError.value(
         amountCentavos,
         'amountCentavos',
         'Extra income cannot be negative.',
+      );
+    }
+
+    if (mode == ExtraIncomeMode.flexibleLoan) {
+      final loanPaydown = targetFlexibleLoanRemainingCentavos != null
+          ? min(amountCentavos, max(0, targetFlexibleLoanRemainingCentavos))
+          : amountCentavos;
+      final overflowToSavings = amountCentavos - loanPaydown;
+      final savingsAlloc = SavingsRebalancer.allocate(
+        amountCentavos: overflowToSavings,
+        goals: savingsGoals,
+      );
+      return ExtraIncomeAllocationPlan(
+        amountCentavos: amountCentavos,
+        mode: mode,
+        needsDeltaCentavos: 0,
+        funDeltaCentavos: 0,
+        bucketDeltaCentavos: 0,
+        savingsDeltaCentavos: overflowToSavings,
+        flexibleLoanDeltaCentavos: loanPaydown,
+        unassignedSavingsDeltaCentavos: savingsAlloc.unassignedSavingsCentavos,
+        bucketAllocation: const BucketListAllocationResult(
+          totalRequestedCentavos: 0,
+          grants: <BucketListGrant>[],
+          overflowCentavos: 0,
+          totalAllocatedCentavos: 0,
+        ),
+        savingsAllocation: savingsAlloc,
       );
     }
 
@@ -354,6 +431,10 @@ abstract final class ExtraIncomeAllocator {
         needsPct = customNeedsPct ?? activeCycle.needsPct;
         wantsPct = customWantsPct ?? activeCycle.wantsPct;
         savingsPct = customSavingsPct ?? activeCycle.savingsPct;
+      case ExtraIncomeMode.flexibleLoan:
+        needsPct = 0;
+        wantsPct = 0;
+        savingsPct = 100;
     }
 
     _validatePercentages(
@@ -389,6 +470,7 @@ abstract final class ExtraIncomeAllocator {
       funDeltaCentavos: rawFun + bucketAlloc.overflowCentavos,
       bucketDeltaCentavos: bucketAlloc.totalAllocatedCentavos,
       savingsDeltaCentavos: split.savings,
+      flexibleLoanDeltaCentavos: 0,
       unassignedSavingsDeltaCentavos: savingsAlloc.unassignedSavingsCentavos,
       bucketAllocation: bucketAlloc,
       savingsAllocation: savingsAlloc,

@@ -63,5 +63,61 @@ void main() {
         throwsFormatException,
       );
     });
+
+    test('evaluates monthly dueDay inside cycle windows including year wrap and short Feb', () {
+      // Dec 15 -> Dec 30 covers days 15..29; day 30 belongs to next cutoff.
+      expect(
+        TimeManila.isDueDayInCycleWindow(
+          dueDay: 20,
+          startYmd: '2026-12-15',
+          nextPaydayYmd: '2026-12-30',
+        ),
+        isTrue,
+      );
+      expect(
+        TimeManila.isDueDayInCycleWindow(
+          dueDay: 30,
+          startYmd: '2026-12-15',
+          nextPaydayYmd: '2026-12-30',
+        ),
+        isFalse,
+      );
+      expect(
+        TimeManila.isDueDayInCycleWindow(
+          dueDay: 5,
+          startYmd: '2026-12-15',
+          nextPaydayYmd: '2026-12-30',
+        ),
+        isFalse,
+      );
+
+      // Dec 30 -> Jan 15 wraps across year boundary and covers day 30 & day 5.
+      expect(
+        TimeManila.isDueDayInCycleWindow(
+          dueDay: 30,
+          startYmd: '2026-12-30',
+          nextPaydayYmd: '2027-01-15',
+        ),
+        isTrue,
+      );
+      expect(
+        TimeManila.isDueDayInCycleWindow(
+          dueDay: 5,
+          startYmd: '2026-12-30',
+          nextPaydayYmd: '2027-01-15',
+        ),
+        isTrue,
+      );
+
+      // Non-leap Feb 15 -> Mar 01 clamps dueDay 31 to Feb 28 cleanly.
+      expect(
+        TimeManila.isDueDayInCycleWindow(
+          dueDay: 31,
+          startYmd: '2026-02-15',
+          nextPaydayYmd: '2026-03-01',
+        ),
+        isTrue,
+      );
+    });
   });
 }

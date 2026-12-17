@@ -66,7 +66,7 @@ class EarnWellDatabase {
 
   bool get isOpen => _db != null && _db!.isOpen;
 
-  /// Opens (or returns the already open) SQLite database, ensures schema v1 and
+  /// Opens (or returns the already open) SQLite database, ensures schema v2 and
   /// foreign keys are active, and seeds idempotent defaults.
   Future<Database> open() async {
     if (_db != null && _db!.isOpen) {
@@ -81,9 +81,6 @@ class EarnWellDatabase {
       resolvedPath,
       options: OpenDatabaseOptions(
         version: earnWellSchemaVersion,
-        onConfigure: (database) async {
-          await database.execute('PRAGMA foreign_keys = ON;');
-        },
         onCreate: (database, version) async {
           for (final ddl in createTableStatements) {
             await database.execute(ddl);
@@ -91,6 +88,14 @@ class EarnWellDatabase {
           for (final indexSql in createIndexStatements) {
             await database.execute(indexSql);
           }
+        },
+        onUpgrade: (database, oldVersion, newVersion) async {
+          if (oldVersion < 2) {
+            await migrateV1ToV2(database);
+          }
+        },
+        onOpen: (database) async {
+          await database.execute('PRAGMA foreign_keys = ON;');
         },
       ),
     );

@@ -5,6 +5,7 @@ import '../core/utils/time_manila.dart';
 import '../data/db/earnwell_database.dart';
 import '../data/repositories/budget_repository.dart';
 import '../domain/engine/daily_spendable_calculator.dart';
+import '../domain/engine/payday_allocator.dart';
 import '../domain/engine/savings_rebalancer.dart';
 import '../domain/models/budget_models.dart';
 
@@ -73,17 +74,58 @@ class EarnWellController extends ChangeNotifier {
         (item) =>
             item.isActive &&
             item.itemType != RecurringItemType.salaryDeduction &&
-            !paidRecurringIdsInCycle.contains(item.id),
+            !item.isFlexibleLoan &&
+            !paidRecurringIdsInCycle.contains(item.id) &&
+            (activeCycle == null ||
+                RecurringScheduleHelper.isDueInCycle(
+                  item,
+                  startDate: activeCycle!.startDate,
+                  nextPaydayDate: activeCycle!.nextPaydayDate,
+                )),
       )
       .toList(growable: false);
 
   List<RecurringItemModel> get manualBillsAndLoans => recurringItems
-      .where((item) => item.itemType != RecurringItemType.salaryDeduction)
+      .where(
+        (item) =>
+            item.itemType != RecurringItemType.salaryDeduction &&
+            !item.isFlexibleLoan,
+      )
       .toList(growable: false);
 
   List<RecurringItemModel> get payslipDeductions => recurringItems
       .where((item) => item.itemType == RecurringItemType.salaryDeduction)
       .toList(growable: false);
+
+  List<RecurringItemModel> get flexibleLoans {
+    final list =
+        recurringItems.where((item) => item.isFlexibleLoan).toList();
+    list.sort((a, b) {
+      if (a.isActive != b.isActive) {
+        return a.isActive ? -1 : 1;
+      }
+      final prio = a.priority.compareTo(b.priority);
+      if (prio != 0) return prio;
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+    return list;
+  }
+
+  List<RecurringItemModel> get activeFlexibleLoans => flexibleLoans
+      .where((item) => item.isActive && item.remainingBalanceCentavos > 0)
+      .toList(growable: false);
+
+  List<RecurringItemModel> get paidOffFixedLoans => recurringItems
+      .where(
+        (item) =>
+            item.itemType == RecurringItemType.manualLoan && !item.isActive,
+      )
+      .toList(growable: false);
+
+  int get freedMonthlyLoanCentavos => paidOffFixedLoans.fold<int>(
+        0,
+        (sum, item) => sum + item.amountCentavos,
+      );
 
   List<SavingsSharePreview> get savingsSharePreviews =>
       SavingsRebalancer.previewShares(savingsGoals);
@@ -292,14 +334,15 @@ class EarnWellController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> markBillPaidInActiveCycle(RecurringItemModel item) async {
+  Future<bool> markBillPaidInActiveCycle(RecurringItemModel item) async {
     final cycle = activeCycle;
     if (cycle == null) {
-      return;
+      return false;
     }
     lastError = null;
+    var paidOffNow = false;
     try {
-      await repository.markRecurringItemPaidInCycle(
+      paidOffNow = await repository.markRecurringItemPaidInCycle(
         cycleId: cycle.id,
         item: item,
         nowIso: _nowTimestampIso(),
@@ -309,6 +352,7 @@ class EarnWellController extends ChangeNotifier {
       lastError = 'Could not mark "${item.name}" paid: $err';
     }
     notifyListeners();
+    return paidOffNow;
   }
 
   Future<void> saveRecurringItem({
@@ -319,6 +363,10 @@ class EarnWellController extends ChangeNotifier {
     int? dueDay,
     int? totalInstallments,
     int paidInstallments = 0,
+    BillingFrequency? billingFrequency,
+    int? principalCentavos,
+    int paidCentavos = 0,
+    int priority = 1,
   }) async {
     lastError = null;
     try {
@@ -330,6 +378,10 @@ class EarnWellController extends ChangeNotifier {
         dueDay: dueDay,
         totalInstallments: totalInstallments,
         paidInstallments: paidInstallments,
+        billingFrequency: billingFrequency,
+        principalCentavos: principalCentavos,
+        paidCentavos: paidCentavos,
+        priority: priority,
         nowIso: _nowTimestampIso(),
       );
       await _loadAllData();
@@ -339,6 +391,42 @@ class EarnWellController extends ChangeNotifier {
       rethrow;
     }
     notifyListeners();
+  }
+
+  Future<FlexibleLoanPaymentResult> payFlexibleLoanChunk({
+    required String loanId,
+    required int amountCentavos,
+    required FlexibleLoanPaymentSource source,
+    String? sourceSavingsGoalId,
+    String? note,
+  }) async {
+    final cycle = activeCycle;
+    if (cycle == null) {
+      throw StateError('No active payday cycle available for loan payment.');
+    }
+    lastError = null;
+    try {
+      final result = await repository.recordFlexibleLoanChunkPayment(
+        cycleId: cycle.id,
+        loanId: loanId,
+        amountCentavos: amountCentavos,
+        source: source,
+        sourceSavingsGoalId: sourceSavingsGoalId,
+        note: note,
+        nowIso: _nowTimestampIso(),
+      );
+      await _loadAllData();
+      notifyListeners();
+      return result;
+    } catch (err) {
+      lastError = 'Could not record flexible loan payment: $err';
+      notifyListeners();
+      rethrow;
+    }
+  }
+
+  Future<List<RecurringPaymentModel>> listRecurringPayments(String itemId) {
+    return repository.listRecurringPaymentsForItem(itemId);
   }
 
   Future<void> deleteRecurringItem(String itemId) async {
@@ -369,6 +457,7 @@ class EarnWellController extends ChangeNotifier {
     int savingsPct = 20,
     int funWantsPct = 50,
     LeftoverStrategy leftoverStrategy = LeftoverStrategy.none,
+    String? leftoverFlexibleLoanId,
     int deficitCoverFromSavingsCentavos = 0,
     String? deficitCoverGoalId,
   }) async {
@@ -390,6 +479,7 @@ class EarnWellController extends ChangeNotifier {
         savingsPct: savingsPct,
         funWantsPct: funWantsPct,
         leftoverStrategy: leftoverStrategy,
+        leftoverFlexibleLoanId: leftoverFlexibleLoanId,
         deficitCoverFromSavingsCentavos: deficitCoverFromSavingsCentavos,
         deficitCoverGoalId: deficitCoverGoalId,
         nowIso: _nowTimestampIso(),
@@ -412,6 +502,7 @@ class EarnWellController extends ChangeNotifier {
     int? customNeedsPct,
     int? customWantsPct,
     int? customSavingsPct,
+    String? targetFlexibleLoanId,
   }) async {
     final cycle = activeCycle;
     if (cycle == null) {
@@ -427,6 +518,7 @@ class EarnWellController extends ChangeNotifier {
         customNeedsPct: customNeedsPct,
         customWantsPct: customWantsPct,
         customSavingsPct: customSavingsPct,
+        targetFlexibleLoanId: targetFlexibleLoanId,
         nowIso: _nowTimestampIso(),
       );
       await _loadAllData();

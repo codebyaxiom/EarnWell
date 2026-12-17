@@ -23,11 +23,16 @@ class AllocateScreen extends StatelessWidget {
     final currency = controller.currencyCode;
     final hide = controller.hideAmounts;
     final manualItems = controller.manualBillsAndLoans;
+    final flexibleItems = controller.flexibleLoans;
+    final activeFlexibleLoans = controller.activeFlexibleLoans;
+    final freedMonthlyCentavos = controller.freedMonthlyLoanCentavos;
     final payslipItems = controller.payslipDeductions;
 
-    return ListView(
+    return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-      children: <Widget>[
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
         Card(
           key: const Key('allocate-cycle-card'),
           child: Padding(
@@ -203,11 +208,118 @@ class AllocateScreen extends StatelessWidget {
                   !controller.paidRecurringIdsInCycle.contains(item.id),
               onMarkPaid: () async {
                 final messenger = ScaffoldMessenger.of(context);
-                await controller.markBillPaidInActiveCycle(item);
-                messenger.showSnackBar(
-                  SnackBar(content: Text('Marked ${item.name} paid.')),
-                );
+                final paidOffNow =
+                    await controller.markBillPaidInActiveCycle(item);
+                messenger.clearSnackBars();
+                if (paidOffNow &&
+                    item.itemType == RecurringItemType.manualLoan &&
+                    controller.activeFlexibleLoans.isNotEmpty) {
+                  final freedText = CurrencyFormatter.formatCentavos(
+                    item.amountCentavos,
+                    currencyCode: currency,
+                    hideAmounts: hide,
+                  );
+                  messenger.showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        '${item.name} paid off! Freed up $freedText/mo for your flexible loans.',
+                      ),
+                    ),
+                  );
+                } else {
+                  messenger.showSnackBar(
+                    SnackBar(content: Text('Marked ${item.name} paid.')),
+                  );
+                }
               },
+              onDelete: () => controller.deleteRecurringItem(item.id),
+            ),
+        const SizedBox(height: 20),
+        Text(
+          'Family & flexible loans',
+          key: const Key('allocate-flexible-loans-section'),
+          style: theme.textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'Low priority. Pay in chunks when you have extra money or after fixed loans finish.',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 8),
+        if (freedMonthlyCentavos > 0 && activeFlexibleLoans.isNotEmpty) ...<Widget>[
+          Card(
+            key: const Key('allocate-snowball-card'),
+            color: EarnWellColors.emerald.withAlpha(24),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          'Snowball ready: ${CurrencyFormatter.formatCentavos(freedMonthlyCentavos, currencyCode: currency, hideAmounts: hide)}/mo freed',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: EarnWellColors.emerald,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Your paid-off fixed loans freed monthly room. Send a chunk toward ${activeFlexibleLoans.first.name}.',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (cycle != null) ...<Widget>[
+                    const SizedBox(width: 8),
+                    FilledButton.tonal(
+                      key: const Key('allocate-snowball-pay-btn'),
+                      onPressed: () => showFlexibleLoanChunkSheet(
+                        context,
+                        controller,
+                        activeFlexibleLoans.first,
+                      ),
+                      child: const Text('Pay chunk'),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+        ],
+        if (flexibleItems.isEmpty)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                'No informal or family loans yet. Tap "Add bill / loan" above and choose Family / flexible loan for pay-when-you-can balances.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          )
+        else
+          for (final item in flexibleItems)
+            _FlexibleLoanCard(
+              item: item,
+              currencyCode: currency,
+              hideAmounts: hide,
+              canPayChunk: cycle != null &&
+                  item.isActive &&
+                  item.remainingBalanceCentavos > 0,
+              onPayChunk: () =>
+                  showFlexibleLoanChunkSheet(context, controller, item),
               onDelete: () => controller.deleteRecurringItem(item.id),
             ),
         const SizedBox(height: 20),
@@ -248,7 +360,8 @@ class AllocateScreen extends StatelessWidget {
               onMarkPaid: null,
               onDelete: () => controller.deleteRecurringItem(item.id),
             ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -322,6 +435,13 @@ class _RecurringItemCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final parts = <String>[];
+    if (item.itemType != RecurringItemType.salaryDeduction) {
+      parts.add(
+        item.billingFrequency == BillingFrequency.perPayday
+            ? 'Every payday'
+            : 'Monthly',
+      );
+    }
     if (item.dueDay != null) {
       parts.add('Due day ${item.dueDay}');
     }
@@ -388,6 +508,107 @@ class _RecurringItemCard extends StatelessWidget {
                 tooltip: 'Delete recurring item',
                 onPressed: onDelete,
                 icon: const Icon(Icons.delete_outline_rounded, size: 18),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FlexibleLoanCard extends StatelessWidget {
+  const _FlexibleLoanCard({
+    required this.item,
+    required this.currencyCode,
+    required this.hideAmounts,
+    required this.canPayChunk,
+    required this.onPayChunk,
+    required this.onDelete,
+  });
+
+  final RecurringItemModel item;
+  final String currencyCode;
+  final bool hideAmounts;
+  final bool canPayChunk;
+  final VoidCallback onPayChunk;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final principal = item.principalCentavos ?? item.paidCentavos;
+    final remaining = item.remainingBalanceCentavos;
+    final isSettled = item.isPaidOff || !item.isActive || remaining == 0;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          item.name,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          isSettled
+                              ? 'Paid off'
+                              : '${CurrencyFormatter.formatCentavos(remaining, currencyCode: currencyCode, hideAmounts: hideAmounts)} left',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: isSettled
+                                ? EarnWellColors.emerald
+                                : EarnWellColors.amber,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (canPayChunk)
+                    FilledButton.tonal(
+                      key: Key('flexible-pay-chunk-${item.id}'),
+                      onPressed: onPayChunk,
+                      child: const Text('+ Pay chunk'),
+                    ),
+                  IconButton(
+                    tooltip: 'Delete flexible loan',
+                    onPressed: onDelete,
+                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: isSettled ? 1.0 : item.flexibleProgress,
+                  minHeight: 7,
+                  backgroundColor: theme.colorScheme.outline.withAlpha(80),
+                  color: isSettled
+                      ? EarnWellColors.emerald
+                      : theme.colorScheme.primary,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '${CurrencyFormatter.formatCentavos(item.paidCentavos, currencyCode: currencyCode, hideAmounts: hideAmounts)} of ${CurrencyFormatter.formatCentavos(principal, currencyCode: currencyCode, hideAmounts: hideAmounts)} paid',
+                style: EarnWellTheme.tabularStyle(
+                  theme.textTheme.bodySmall!.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
               ),
             ],
           ),

@@ -9,6 +9,25 @@ import '../../domain/engine/payday_allocator.dart';
 import '../../domain/models/budget_models.dart';
 import '../../state/earnwell_controller.dart';
 
+/// Opens a sheet to record an ad-hoc chunk payment toward a [RecurringItemModel]
+/// of type [RecurringItemType.flexibleLoan].
+Future<void> showFlexibleLoanChunkSheet(
+  BuildContext context,
+  EarnWellController controller,
+  RecurringItemModel loan,
+) async {
+  final messenger = ScaffoldMessenger.of(context);
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (_) => _FlexibleLoanChunkSheet(
+      controller: controller,
+      loan: loan,
+      parentMessenger: messenger,
+    ),
+  );
+}
+
 /// Opens the Payday Split Wizard bottom sheet with 3-Way Leftover Prompt,
 /// payslip deduction confirmation, Deficit Guard, and live preview.
 Future<void> showPaydayWizardSheet(
@@ -76,7 +95,8 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
 
   late PayCadence _cadence;
   late int _daysUntilPayday;
-  late Set<String> _selectedManualIds;
+  Set<String> _selectedManualIds = <String>{};
+  final Set<String> _manuallyToggledManualIds = <String>{};
   late Set<String> _selectedPayslipIds;
   bool _markManualPaidOnStart = false;
 
@@ -86,6 +106,7 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
   int _funWantsPct = 50;
 
   late LeftoverStrategy _leftoverStrategy;
+  String? _selectedLeftoverLoanId;
   bool _coverDeficitFromSavings = false;
   bool _isSaving = false;
 
@@ -108,18 +129,40 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
       _netController.text = (cycle.netIncomeCentavos ~/ 100).toString();
     }
 
-    _selectedManualIds = widget.controller.manualBillsAndLoans
-        .where((i) => i.isActive)
-        .map((i) => i.id)
-        .toSet();
+    _recomputeSmartManualSelection();
     _selectedPayslipIds = widget.controller.payslipDeductions
         .where((i) => i.isActive)
         .map((i) => i.id)
         .toSet();
 
+    final activeFlexLoans = widget.controller.activeFlexibleLoans;
+    _selectedLeftoverLoanId =
+        activeFlexLoans.isNotEmpty ? activeFlexLoans.first.id : null;
+
     final hasLeftover = _previousLeftoverTotal > 0;
     _leftoverStrategy =
         hasLeftover ? LeftoverStrategy.sweepToSavings : LeftoverStrategy.none;
+  }
+
+  void _recomputeSmartManualSelection() {
+    final startYmd = widget.controller.todayYmd;
+    final nextPaydayYmd = TimeManila.addDaysToYmd(startYmd, _daysUntilPayday);
+    final next = <String>{};
+    for (final item
+        in widget.controller.manualBillsAndLoans.where((i) => i.isActive)) {
+      if (_manuallyToggledManualIds.contains(item.id)) {
+        if (_selectedManualIds.contains(item.id)) {
+          next.add(item.id);
+        }
+      } else if (RecurringScheduleHelper.isDueInCycle(
+        item,
+        startDate: startYmd,
+        nextPaydayDate: nextPaydayYmd,
+      )) {
+        next.add(item.id);
+      }
+    }
+    _selectedManualIds = next;
   }
 
   @override
@@ -157,6 +200,15 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
     return funded.isEmpty ? null : funded.first;
   }
 
+  RecurringItemModel? get _selectedLeftoverLoan {
+    final id = _selectedLeftoverLoanId;
+    if (id == null) return null;
+    for (final loan in widget.controller.activeFlexibleLoans) {
+      if (loan.id == id) return loan;
+    }
+    return null;
+  }
+
   PaydayAllocationPlan _buildPreview() {
     final coverGoal = _highestBalanceGoal;
     final coverCap =
@@ -176,6 +228,8 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
         leftoverStrategy: _leftoverStrategy,
         previousLeftoverNeedsCentavos: _previousLeftoverNeeds,
         previousLeftoverFunCentavos: _previousLeftoverFun,
+        leftoverFlexibleLoanRemainingCentavos:
+            _selectedLeftoverLoan?.remainingBalanceCentavos ?? 0,
         deficitCoverFromSavingsCentavos: coverCap,
       ),
     );
@@ -206,6 +260,10 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
         savingsPct: _savingsPct,
         funWantsPct: _funWantsPct,
         leftoverStrategy: _leftoverStrategy,
+        leftoverFlexibleLoanId:
+            _leftoverStrategy == LeftoverStrategy.payFlexibleLoan
+                ? _selectedLeftoverLoanId
+                : null,
         deficitCoverFromSavingsCentavos: coverAmount,
         deficitCoverGoalId: coverGoal?.id,
       );
@@ -321,8 +379,40 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
                             () => _leftoverStrategy = LeftoverStrategy.fresh,
                           ),
                         ),
+                        if (widget.controller.activeFlexibleLoans.isNotEmpty)
+                          ChoiceChip(
+                            label: const Text('Pay flexible loan'),
+                            selected: _leftoverStrategy ==
+                                LeftoverStrategy.payFlexibleLoan,
+                            onSelected: (_) => setState(() {
+                              _leftoverStrategy =
+                                  LeftoverStrategy.payFlexibleLoan;
+                              _selectedLeftoverLoanId ??= widget
+                                  .controller.activeFlexibleLoans.first.id;
+                            }),
+                          ),
                       ],
                     ),
+                    if (_leftoverStrategy == LeftoverStrategy.payFlexibleLoan &&
+                        widget.controller.activeFlexibleLoans.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: <Widget>[
+                          for (final loan in widget.controller.activeFlexibleLoans)
+                            ChoiceChip(
+                              label: Text(
+                                '${loan.name} (${CurrencyFormatter.formatCentavos(loan.remainingBalanceCentavos, currencyCode: currency)} left)',
+                              ),
+                              selected: _selectedLeftoverLoanId == loan.id,
+                              onSelected: (_) => setState(
+                                () => _selectedLeftoverLoanId = loan.id,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -350,6 +440,7 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
                   onSelected: (_) => setState(() {
                     _cadence = PayCadence.semiMonthly;
                     _daysUntilPayday = 15;
+                    _recomputeSmartManualSelection();
                   }),
                 ),
                 ChoiceChip(
@@ -358,6 +449,7 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
                   onSelected: (_) => setState(() {
                     _cadence = PayCadence.monthly;
                     _daysUntilPayday = 30;
+                    _recomputeSmartManualSelection();
                   }),
                 ),
                 ChoiceChip(
@@ -366,6 +458,7 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
                   onSelected: (_) => setState(() {
                     _cadence = PayCadence.biweekly;
                     _daysUntilPayday = 14;
+                    _recomputeSmartManualSelection();
                   }),
                 ),
                 ChoiceChip(
@@ -374,6 +467,7 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
                   onSelected: (_) => setState(() {
                     _cadence = PayCadence.weekly;
                     _daysUntilPayday = 7;
+                    _recomputeSmartManualSelection();
                   }),
                 ),
               ],
@@ -392,7 +486,10 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
                   children: <Widget>[
                     IconButton(
                       onPressed: _daysUntilPayday > 1
-                          ? () => setState(() => _daysUntilPayday--)
+                          ? () => setState(() {
+                                _daysUntilPayday--;
+                                _recomputeSmartManualSelection();
+                              })
                           : null,
                       icon: const Icon(Icons.remove_circle_outline_rounded),
                     ),
@@ -406,7 +503,10 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
                     ),
                     IconButton(
                       onPressed: _daysUntilPayday < 60
-                          ? () => setState(() => _daysUntilPayday++)
+                          ? () => setState(() {
+                                _daysUntilPayday++;
+                                _recomputeSmartManualSelection();
+                              })
                           : null,
                       icon: const Icon(Icons.add_circle_outline_rounded),
                     ),
@@ -425,29 +525,51 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
               ),
               for (final item
                   in widget.controller.manualBillsAndLoans.where((i) => i.isActive))
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  value: _selectedManualIds.contains(item.id),
-                  onChanged: (checked) => setState(() {
-                    if (checked == true) {
-                      _selectedManualIds.add(item.id);
-                    } else {
-                      _selectedManualIds.remove(item.id);
-                    }
-                  }),
-                  title: Text(item.name),
-                  secondary: Text(
-                    CurrencyFormatter.formatCentavos(
-                      item.amountCentavos,
-                      currencyCode: currency,
-                    ),
-                    style: EarnWellTheme.tabularStyle(
-                      theme.textTheme.bodyMedium!.copyWith(
-                        fontWeight: FontWeight.w600,
+                Builder(
+                  builder: (_) {
+                    final startYmd = widget.controller.todayYmd;
+                    final nextPaydayYmd =
+                        TimeManila.addDaysToYmd(startYmd, _daysUntilPayday);
+                    final isDueNow = RecurringScheduleHelper.isDueInCycle(
+                      item,
+                      startDate: startYmd,
+                      nextPaydayDate: nextPaydayYmd,
+                    );
+                    final subtitleText =
+                        item.billingFrequency == BillingFrequency.perPayday
+                            ? 'Every payday'
+                            : item.dueDay != null
+                                ? (isDueNow
+                                    ? 'Due day ${item.dueDay} · Due this cutoff'
+                                    : 'Due day ${item.dueDay} · Next cutoff (optional)')
+                                : 'No due day set (checked every payday)';
+                    return CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      value: _selectedManualIds.contains(item.id),
+                      onChanged: (checked) => setState(() {
+                        _manuallyToggledManualIds.add(item.id);
+                        if (checked == true) {
+                          _selectedManualIds.add(item.id);
+                        } else {
+                          _selectedManualIds.remove(item.id);
+                        }
+                      }),
+                      title: Text(item.name),
+                      subtitle: Text(subtitleText),
+                      secondary: Text(
+                        CurrencyFormatter.formatCentavos(
+                          item.amountCentavos,
+                          currencyCode: currency,
+                        ),
+                        style: EarnWellTheme.tabularStyle(
+                          theme.textTheme.bodyMedium!.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
+                    );
+                  },
                 ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
@@ -649,6 +771,17 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
                       currencyCode: currency,
                     ),
                   ),
+                  if (plan.flexibleLoanPaydownCentavos > 0) ...<Widget>[
+                    const SizedBox(height: 4),
+                    _WizardRow(
+                      label: 'Flexible loan paydown',
+                      value: CurrencyFormatter.formatCentavos(
+                        plan.flexibleLoanPaydownCentavos,
+                        currencyCode: currency,
+                      ),
+                      accent: EarnWellColors.emerald,
+                    ),
+                  ],
                   if (plan.unassignedSavingsCentavos > 0) ...<Widget>[
                     const SizedBox(height: 4),
                     _WizardRow(
@@ -705,8 +838,16 @@ class _ExtraIncomeSheetState extends State<_ExtraIncomeSheet> {
   int _customNeedsPct = 60;
   int _customWantsPct = 10;
   int _customSavingsPct = 30;
+  String? _selectedFlexibleLoanId;
   bool _isSaving = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    final activeLoans = widget.controller.activeFlexibleLoans;
+    _selectedFlexibleLoanId = activeLoans.isNotEmpty ? activeLoans.first.id : null;
+  }
 
   @override
   void dispose() {
@@ -726,6 +867,12 @@ class _ExtraIncomeSheetState extends State<_ExtraIncomeSheet> {
       setState(() => _error = 'Enter an amount greater than zero.');
       return;
     }
+    if (_mode == ExtraIncomeMode.flexibleLoan &&
+        (_selectedFlexibleLoanId == null ||
+            _selectedFlexibleLoanId!.isEmpty)) {
+      setState(() => _error = 'Select a flexible loan to pay.');
+      return;
+    }
 
     setState(() {
       _error = null;
@@ -741,6 +888,8 @@ class _ExtraIncomeSheetState extends State<_ExtraIncomeSheet> {
         customWantsPct: _mode == ExtraIncomeMode.custom ? _customWantsPct : null,
         customSavingsPct:
             _mode == ExtraIncomeMode.custom ? _customSavingsPct : null,
+        targetFlexibleLoanId:
+            _mode == ExtraIncomeMode.flexibleLoan ? _selectedFlexibleLoanId : null,
       );
 
       if (mounted) {
@@ -844,8 +993,44 @@ class _ExtraIncomeSheetState extends State<_ExtraIncomeSheet> {
                   onSelected: (_) =>
                       setState(() => _mode = ExtraIncomeMode.custom),
                 ),
+                if (widget.controller.activeFlexibleLoans.isNotEmpty)
+                  ChoiceChip(
+                    label: const Text('Pay flexible loan'),
+                    selected: _mode == ExtraIncomeMode.flexibleLoan,
+                    onSelected: (_) => setState(() {
+                      _mode = ExtraIncomeMode.flexibleLoan;
+                      _selectedFlexibleLoanId ??=
+                          widget.controller.activeFlexibleLoans.first.id;
+                    }),
+                  ),
               ],
             ),
+            if (_mode == ExtraIncomeMode.flexibleLoan &&
+                widget.controller.activeFlexibleLoans.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  for (final loan in widget.controller.activeFlexibleLoans)
+                    ChoiceChip(
+                      label: Text(
+                        '${loan.name} (${CurrencyFormatter.formatCentavos(loan.remainingBalanceCentavos, currencyCode: widget.controller.currencyCode)} left)',
+                      ),
+                      selected: _selectedFlexibleLoanId == loan.id,
+                      onSelected: (_) =>
+                          setState(() => _selectedFlexibleLoanId = loan.id),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Reduces balance immediately without altering Daily Spendable. Any excess above the remaining loan balance flows to Savings.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
             if (_mode == ExtraIncomeMode.custom) ...<Widget>[
               const SizedBox(height: 10),
               Wrap(
@@ -912,8 +1097,12 @@ class _AddRecurringItemSheetState extends State<_AddRecurringItemSheet> {
       TextEditingController();
   final TextEditingController _paidInstallmentsController =
       TextEditingController(text: '0');
+  final TextEditingController _principalController = TextEditingController();
+  final TextEditingController _paidCentavosController =
+      TextEditingController(text: '0');
 
   RecurringItemType _type = RecurringItemType.manualBill;
+  BillingFrequency _billingFrequency = BillingFrequency.monthly;
   bool _isSaving = false;
   String? _error;
 
@@ -924,16 +1113,67 @@ class _AddRecurringItemSheetState extends State<_AddRecurringItemSheet> {
     _dueDayController.dispose();
     _totalInstallmentsController.dispose();
     _paidInstallmentsController.dispose();
+    _principalController.dispose();
+    _paidCentavosController.dispose();
     super.dispose();
   }
 
   Future<void> _submit() async {
     final name = _nameController.text.trim();
-    final amount = CurrencyFormatter.parseCentavos(_amountController.text);
     if (name.isEmpty) {
       setState(() => _error = 'Enter an item name.');
       return;
     }
+
+    if (_type == RecurringItemType.flexibleLoan) {
+      final principal =
+          CurrencyFormatter.parseCentavos(_principalController.text);
+      if (principal == null || principal <= 0) {
+        setState(
+          () => _error = 'Enter total amount owed greater than zero.',
+        );
+        return;
+      }
+      final paidText = _paidCentavosController.text.trim();
+      final paidSoFar = paidText.isEmpty
+          ? 0
+          : (CurrencyFormatter.parseCentavos(paidText) ?? -1);
+      if (paidSoFar < 0 || paidSoFar > principal) {
+        setState(
+          () => _error = 'Paid so far cannot exceed total amount owed.',
+        );
+        return;
+      }
+
+      setState(() {
+        _error = null;
+        _isSaving = true;
+      });
+      try {
+        await widget.controller.saveRecurringItem(
+          name: name,
+          itemType: RecurringItemType.flexibleLoan,
+          amountCentavos: 0,
+          billingFrequency: BillingFrequency.flexible,
+          principalCentavos: principal,
+          paidCentavos: paidSoFar,
+        );
+        if (mounted) {
+          Navigator.of(context).pop();
+        }
+        widget.parentMessenger.clearSnackBars();
+        widget.parentMessenger.showSnackBar(
+          SnackBar(content: Text('Saved flexible loan "$name".')),
+        );
+      } finally {
+        if (mounted) {
+          setState(() => _isSaving = false);
+        }
+      }
+      return;
+    }
+
+    final amount = CurrencyFormatter.parseCentavos(_amountController.text);
     if (amount == null || amount <= 0) {
       setState(() => _error = 'Enter a valid amount greater than zero.');
       return;
@@ -941,6 +1181,7 @@ class _AddRecurringItemSheetState extends State<_AddRecurringItemSheet> {
 
     int? dueDay;
     if (_type != RecurringItemType.salaryDeduction &&
+        _billingFrequency == BillingFrequency.monthly &&
         _dueDayController.text.trim().isNotEmpty) {
       dueDay = int.tryParse(_dueDayController.text.trim());
       if (dueDay == null || dueDay < 1 || dueDay > 31) {
@@ -980,6 +1221,9 @@ class _AddRecurringItemSheetState extends State<_AddRecurringItemSheet> {
         dueDay: dueDay,
         totalInstallments: totalInstallments,
         paidInstallments: paidInstallments,
+        billingFrequency: _type == RecurringItemType.salaryDeduction
+            ? BillingFrequency.perPayday
+            : _billingFrequency,
       );
       if (mounted) {
         Navigator.of(context).pop();
@@ -999,6 +1243,8 @@ class _AddRecurringItemSheetState extends State<_AddRecurringItemSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final symbol = CurrencyFormatter.symbolFor(widget.controller.currencyCode);
+    final isFlexible = _type == RecurringItemType.flexibleLoan;
+    final isSalaryDeduction = _type == RecurringItemType.salaryDeduction;
 
     return SafeArea(
       top: false,
@@ -1014,7 +1260,7 @@ class _AddRecurringItemSheetState extends State<_AddRecurringItemSheet> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             Text(
-              'Add recurring bill, loan, or deduction',
+              'Add bill, loan, or deduction',
               style: theme.textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w700,
               ),
@@ -1025,23 +1271,40 @@ class _AddRecurringItemSheetState extends State<_AddRecurringItemSheet> {
               runSpacing: 8,
               children: <Widget>[
                 ChoiceChip(
+                  key: const Key('recurring-type-manual-bill'),
                   label: const Text('Manual bill'),
                   selected: _type == RecurringItemType.manualBill,
-                  onSelected: (_) =>
-                      setState(() => _type = RecurringItemType.manualBill),
+                  onSelected: (_) => setState(() {
+                    _type = RecurringItemType.manualBill;
+                    _error = null;
+                  }),
                 ),
                 ChoiceChip(
-                  label: const Text('Manual loan'),
+                  key: const Key('recurring-type-manual-loan'),
+                  label: const Text('Monthly loan'),
                   selected: _type == RecurringItemType.manualLoan,
-                  onSelected: (_) =>
-                      setState(() => _type = RecurringItemType.manualLoan),
+                  onSelected: (_) => setState(() {
+                    _type = RecurringItemType.manualLoan;
+                    _error = null;
+                  }),
                 ),
                 ChoiceChip(
+                  key: const Key('recurring-type-flexible-loan'),
+                  label: const Text('Family / flexible loan'),
+                  selected: isFlexible,
+                  onSelected: (_) => setState(() {
+                    _type = RecurringItemType.flexibleLoan;
+                    _error = null;
+                  }),
+                ),
+                ChoiceChip(
+                  key: const Key('recurring-type-payslip'),
                   label: const Text('Payslip deduction'),
-                  selected: _type == RecurringItemType.salaryDeduction,
-                  onSelected: (_) => setState(
-                    () => _type = RecurringItemType.salaryDeduction,
-                  ),
+                  selected: isSalaryDeduction,
+                  onSelected: (_) => setState(() {
+                    _type = RecurringItemType.salaryDeduction;
+                    _error = null;
+                  }),
                 ),
               ],
             ),
@@ -1049,61 +1312,134 @@ class _AddRecurringItemSheetState extends State<_AddRecurringItemSheet> {
             TextField(
               key: const Key('recurring-name-input'),
               controller: _nameController,
-              decoration: const InputDecoration(
-                labelText: 'Item name',
-                hintText: 'e.g. Internet or SSS Loan',
+              decoration: InputDecoration(
+                labelText: isFlexible ? 'Who you owe / loan name' : 'Item name',
+                hintText:
+                    isFlexible ? 'e.g. Mom or Ate Maria' : 'e.g. Internet or GLoan',
               ),
             ),
             const SizedBox(height: 12),
-            TextField(
-              key: const Key('recurring-amount-input'),
-              controller: _amountController,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              decoration: InputDecoration(
-                labelText: 'Amount',
-                prefixText: '$symbol ',
-                errorText: _error,
-              ),
-            ),
-            if (_type != RecurringItemType.salaryDeduction) ...<Widget>[
-              const SizedBox(height: 12),
+            if (isFlexible) ...<Widget>[
               TextField(
-                key: const Key('recurring-due-day-input'),
-                controller: _dueDayController,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Due day of month (optional, 1-31)',
+                key: const Key('recurring-principal-input'),
+                controller: _principalController,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  labelText: 'Total amount owed',
+                  prefixText: '$symbol ',
+                  errorText: _error,
                 ),
               ),
-            ],
-            if (_type != RecurringItemType.manualBill) ...<Widget>[
               const SizedBox(height: 12),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: TextField(
-                      key: const Key('recurring-total-inst-input'),
-                      controller: _totalInstallmentsController,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Total payments',
+              TextField(
+                key: const Key('recurring-paid-centavos-input'),
+                controller: _paidCentavosController,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  labelText: 'Already paid so far (optional)',
+                  prefixText: '$symbol ',
+                ),
+              ),
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: theme.scaffoldBackgroundColor,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: theme.colorScheme.outline),
+                ),
+                child: Text(
+                  'Low priority. Never deducted on payday and will not trigger overdue alerts. Pay in chunks whenever you have extra money.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ] else ...<Widget>[
+              TextField(
+                key: const Key('recurring-amount-input'),
+                controller: _amountController,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  labelText: 'Amount',
+                  prefixText: '$symbol ',
+                  errorText: _error,
+                ),
+              ),
+              if (!isSalaryDeduction) ...<Widget>[
+                const SizedBox(height: 12),
+                Text(
+                  'Billing frequency',
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  children: <Widget>[
+                    ChoiceChip(
+                      label: const Text('Monthly'),
+                      selected: _billingFrequency == BillingFrequency.monthly,
+                      onSelected: (_) => setState(
+                        () => _billingFrequency = BillingFrequency.monthly,
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: TextField(
-                      key: const Key('recurring-paid-inst-input'),
-                      controller: _paidInstallmentsController,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Paid so far',
+                    ChoiceChip(
+                      label: const Text('Every payday'),
+                      selected: _billingFrequency == BillingFrequency.perPayday,
+                      onSelected: (_) => setState(
+                        () => _billingFrequency = BillingFrequency.perPayday,
                       ),
+                    ),
+                  ],
+                ),
+                if (_billingFrequency == BillingFrequency.monthly) ...<Widget>[
+                  const SizedBox(height: 12),
+                  TextField(
+                    key: const Key('recurring-due-day-input'),
+                    controller: _dueDayController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Due day of month (optional, 1-31)',
+                      helperText:
+                          'Auto-checked only on the payday cutoff covering this date',
                     ),
                   ),
                 ],
-              ),
+              ],
+              if (_type != RecurringItemType.manualBill) ...<Widget>[
+                const SizedBox(height: 12),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: TextField(
+                        key: const Key('recurring-total-inst-input'),
+                        controller: _totalInstallmentsController,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Total payments',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: TextField(
+                        key: const Key('recurring-paid-inst-input'),
+                        controller: _paidInstallmentsController,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Paid so far',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ],
             const SizedBox(height: 18),
             SizedBox(
@@ -1114,6 +1450,279 @@ class _AddRecurringItemSheetState extends State<_AddRecurringItemSheet> {
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   child: Text(_isSaving ? 'Saving...' : 'Save item'),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _FlexibleLoanChunkSheet extends StatefulWidget {
+  const _FlexibleLoanChunkSheet({
+    required this.controller,
+    required this.loan,
+    required this.parentMessenger,
+  });
+
+  final EarnWellController controller;
+  final RecurringItemModel loan;
+  final ScaffoldMessengerState parentMessenger;
+
+  @override
+  State<_FlexibleLoanChunkSheet> createState() =>
+      _FlexibleLoanChunkSheetState();
+}
+
+class _FlexibleLoanChunkSheetState extends State<_FlexibleLoanChunkSheet> {
+  final TextEditingController _amountController = TextEditingController();
+  final TextEditingController _noteController = TextEditingController();
+
+  FlexibleLoanPaymentSource _source = FlexibleLoanPaymentSource.externalCash;
+  String? _selectedGoalId;
+  bool _isSaving = false;
+  String? _error;
+
+  List<SavingsGoalModel> get _fundedGoals => widget.controller.savingsGoals
+      .where((g) => g.currentCentavos > 0)
+      .toList(growable: false);
+
+  @override
+  void initState() {
+    super.initState();
+    final funded = _fundedGoals;
+    _selectedGoalId = funded.isNotEmpty ? funded.first.id : null;
+  }
+
+  @override
+  void dispose() {
+    _amountController.dispose();
+    _noteController.dispose();
+    super.dispose();
+  }
+
+  void _setAmountCentavos(int centavos) {
+    final wholeOrDecimal = (centavos % 100 == 0)
+        ? (centavos ~/ 100).toString()
+        : (centavos / 100).toStringAsFixed(2);
+    setState(() {
+      _amountController.text = wholeOrDecimal;
+      _error = null;
+    });
+  }
+
+  Future<void> _submit() async {
+    final amount = CurrencyFormatter.parseCentavos(_amountController.text);
+    if (amount == null || amount <= 0) {
+      setState(() => _error = 'Enter a chunk amount greater than zero.');
+      return;
+    }
+
+    if (_source == FlexibleLoanPaymentSource.savingsGoal) {
+      final goal = _fundedGoals
+          .where((g) => g.id == _selectedGoalId)
+          .cast<SavingsGoalModel?>()
+          .firstWhere((_) => true, orElse: () => null);
+      if (goal == null) {
+        setState(() => _error = 'Choose a funded savings goal first.');
+        return;
+      }
+      final needed = min(amount, widget.loan.remainingBalanceCentavos);
+      if (goal.currentCentavos < needed) {
+        setState(
+          () => _error =
+              '${goal.name} only has ${CurrencyFormatter.formatCentavos(goal.currentCentavos, currencyCode: widget.controller.currencyCode)}.',
+        );
+        return;
+      }
+    }
+
+    setState(() {
+      _error = null;
+      _isSaving = true;
+    });
+
+    try {
+      final result = await widget.controller.payFlexibleLoanChunk(
+        loanId: widget.loan.id,
+        amountCentavos: amount,
+        source: _source,
+        sourceSavingsGoalId: _source == FlexibleLoanPaymentSource.savingsGoal
+            ? _selectedGoalId
+            : null,
+        note: _noteController.text,
+      );
+
+      if (mounted) {
+        Navigator.of(context).pop();
+      }
+      final formatted = CurrencyFormatter.formatCentavos(
+        result.appliedAmountCentavos,
+        currencyCode: widget.controller.currencyCode,
+        hideAmounts: widget.controller.hideAmounts,
+      );
+      widget.parentMessenger.clearSnackBars();
+      widget.parentMessenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            result.reachedPaidOff
+                ? 'Paid $formatted toward ${widget.loan.name}. Loan fully settled!'
+                : 'Paid $formatted toward ${widget.loan.name}.',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isSaving = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final currency = widget.controller.currencyCode;
+    final symbol = CurrencyFormatter.symbolFor(currency);
+    final remaining = widget.loan.remainingBalanceCentavos;
+    final quarter = max(100, (remaining * 25) ~/ 100);
+    final half = max(100, remaining ~/ 2);
+
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          16,
+          20,
+          24 + MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              'Pay chunk: ${widget.loan.name}',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Remaining balance: ${CurrencyFormatter.formatCentavos(remaining, currencyCode: currency)}',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: <Widget>[
+                ActionChip(
+                  label: Text(
+                    '25% (${CurrencyFormatter.formatCentavos(quarter, currencyCode: currency)})',
+                  ),
+                  onPressed: () => _setAmountCentavos(quarter),
+                ),
+                ActionChip(
+                  label: Text(
+                    '50% (${CurrencyFormatter.formatCentavos(half, currencyCode: currency)})',
+                  ),
+                  onPressed: () => _setAmountCentavos(half),
+                ),
+                ActionChip(
+                  label: const Text('Pay full'),
+                  onPressed: () => _setAmountCentavos(remaining),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('flexible-chunk-amount-input'),
+              controller: _amountController,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                labelText: 'Chunk amount',
+                prefixText: '$symbol ',
+                errorText: _error,
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              'Payment source',
+              style: theme.textTheme.labelLarge?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: <Widget>[
+                ChoiceChip(
+                  label: const Text('Extra / spare cash'),
+                  selected: _source == FlexibleLoanPaymentSource.externalCash,
+                  onSelected: (_) => setState(
+                    () => _source = FlexibleLoanPaymentSource.externalCash,
+                  ),
+                ),
+                ChoiceChip(
+                  label: const Text('Fun money'),
+                  selected: _source == FlexibleLoanPaymentSource.funMoney,
+                  onSelected: (_) => setState(
+                    () => _source = FlexibleLoanPaymentSource.funMoney,
+                  ),
+                ),
+                if (_fundedGoals.isNotEmpty)
+                  ChoiceChip(
+                    label: const Text('Savings goal'),
+                    selected: _source == FlexibleLoanPaymentSource.savingsGoal,
+                    onSelected: (_) => setState(
+                      () => _source = FlexibleLoanPaymentSource.savingsGoal,
+                    ),
+                  ),
+              ],
+            ),
+            if (_source == FlexibleLoanPaymentSource.savingsGoal &&
+                _fundedGoals.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  for (final goal in _fundedGoals)
+                    ChoiceChip(
+                      label: Text(
+                        '${goal.name} (${CurrencyFormatter.formatCentavos(goal.currentCentavos, currencyCode: currency)})',
+                      ),
+                      selected: _selectedGoalId == goal.id,
+                      onSelected: (_) =>
+                          setState(() => _selectedGoalId = goal.id),
+                    ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('flexible-chunk-note-input'),
+              controller: _noteController,
+              decoration: const InputDecoration(
+                labelText: 'Note (optional)',
+                hintText: 'e.g. From sideline payment',
+              ),
+            ),
+            const SizedBox(height: 18),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                key: const Key('flexible-chunk-save-btn'),
+                onPressed: _isSaving ? null : _submit,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  child: Text(_isSaving ? 'Recording...' : 'Pay chunk'),
                 ),
               ),
             ),

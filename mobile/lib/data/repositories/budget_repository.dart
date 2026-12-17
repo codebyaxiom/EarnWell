@@ -31,6 +31,18 @@ class ExtraIncomeApplyResult {
   final ExtraIncomeAllocationPlan plan;
 }
 
+class FlexibleLoanPaymentResult {
+  const FlexibleLoanPaymentResult({
+    required this.updatedLoan,
+    required this.appliedAmountCentavos,
+    required this.reachedPaidOff,
+  });
+
+  final RecurringItemModel updatedLoan;
+  final int appliedAmountCentavos;
+  final bool reachedPaidOff;
+}
+
 /// Offline-first ACID repository bridging pure Dart financial calculators with
 /// local SQLite storage (`EarnWellDatabase`).
 class BudgetRepository {
@@ -71,7 +83,7 @@ class BudgetRepository {
       'recurring_items',
       where: where,
       whereArgs: <Object?>[userId],
-      orderBy: 'item_type ASC, due_day ASC, name ASC',
+      orderBy: 'item_type ASC, priority ASC, due_day ASC, name ASC',
     );
     return rows.map(RecurringItemModel.fromMap).toList();
   }
@@ -85,20 +97,34 @@ class BudgetRepository {
     int? totalInstallments,
     int paidInstallments = 0,
     bool isActive = true,
+    BillingFrequency? billingFrequency,
+    int? principalCentavos,
+    int paidCentavos = 0,
+    int priority = 1,
     String userId = localOwnerUserId,
     String? nowIso,
   }) async {
     final db = await _db.open();
+    final isFlexible = itemType == RecurringItemType.flexibleLoan;
+    final resolvedFrequency = billingFrequency ??
+        (isFlexible ? BillingFrequency.flexible : BillingFrequency.monthly);
+    final resolvedPaidOff = isFlexible &&
+        principalCentavos != null &&
+        paidCentavos >= principalCentavos;
     final item = RecurringItemModel(
       id: id ?? _uuid.v4(),
       userId: userId,
       name: name.trim(),
       itemType: itemType,
-      amountCentavos: amountCentavos,
-      dueDay: dueDay,
-      totalInstallments: totalInstallments,
+      amountCentavos: isFlexible ? 0 : amountCentavos,
+      dueDay: isFlexible ? null : dueDay,
+      totalInstallments: isFlexible ? null : totalInstallments,
       paidInstallments: paidInstallments,
-      isActive: isActive,
+      isActive: resolvedPaidOff ? false : isActive,
+      billingFrequency: resolvedFrequency,
+      principalCentavos: principalCentavos,
+      paidCentavos: paidCentavos,
+      priority: priority,
       updatedAt: nowIso ?? TimeManila.nowManilaIso(),
       syncStatus: 'dirty',
     );
@@ -109,6 +135,20 @@ class BudgetRepository {
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
     return item;
+  }
+
+  Future<List<RecurringPaymentModel>> listRecurringPaymentsForItem(
+    String recurringItemId, {
+    String userId = localOwnerUserId,
+  }) async {
+    final db = await _db.open();
+    final rows = await db.query(
+      'recurring_payments',
+      where: 'user_id = ? AND recurring_item_id = ? AND deleted_at IS NULL',
+      whereArgs: <Object?>[userId, recurringItemId],
+      orderBy: 'paid_at DESC, updated_at DESC',
+    );
+    return rows.map(RecurringPaymentModel.fromMap).toList();
   }
 
   Future<List<SavingsGoalModel>> listSavingsGoals({
@@ -583,6 +623,7 @@ class BudgetRepository {
     int savingsPct = 20,
     int funWantsPct = 50,
     LeftoverStrategy leftoverStrategy = LeftoverStrategy.none,
+    String? leftoverFlexibleLoanId,
     int deficitCoverFromSavingsCentavos = 0,
     String? deficitCoverGoalId,
     String userId = localOwnerUserId,
@@ -643,12 +684,33 @@ class BudgetRepository {
 
       final manualItems = confirmedManualBillsAndLoans ??
           allActiveRecurring
-              .where((i) => i.itemType != RecurringItemType.salaryDeduction)
+              .where(
+                (i) =>
+                    i.itemType != RecurringItemType.salaryDeduction &&
+                    !i.isFlexibleLoan,
+              )
               .toList();
       final payslipItems = confirmedPayslipDeductions ??
           allActiveRecurring
               .where((i) => i.itemType == RecurringItemType.salaryDeduction)
               .toList();
+
+      RecurringItemModel? leftoverFlexibleLoan;
+      if (leftoverStrategy == LeftoverStrategy.payFlexibleLoan &&
+          leftoverFlexibleLoanId != null) {
+        final loanRows = await txn.query(
+          'recurring_items',
+          where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
+          whereArgs: <Object?>[leftoverFlexibleLoanId, userId],
+          limit: 1,
+        );
+        if (loanRows.isNotEmpty) {
+          final candidate = RecurringItemModel.fromMap(loanRows.first);
+          if (candidate.isFlexibleLoan && candidate.isActive) {
+            leftoverFlexibleLoan = candidate;
+          }
+        }
+      }
 
       var savingsGoals = (await txn.query(
         'savings_goals',
@@ -727,6 +789,8 @@ class BudgetRepository {
           leftoverStrategy: leftoverStrategy,
           previousLeftoverNeedsCentavos: prevLeftoverNeeds,
           previousLeftoverFunCentavos: prevLeftoverFun,
+          leftoverFlexibleLoanRemainingCentavos:
+              leftoverFlexibleLoan?.remainingBalanceCentavos ?? 0,
           deficitCoverFromSavingsCentavos: actualDeficitCover,
         ),
       );
@@ -901,6 +965,19 @@ class BudgetRepository {
         });
       }
 
+      if (plan.flexibleLoanPaydownCentavos > 0 &&
+          leftoverFlexibleLoan != null) {
+        await _applyFlexibleLoanPaymentTxn(
+          txn,
+          loan: leftoverFlexibleLoan,
+          cycleId: newCycleId,
+          appliedAmountCentavos: plan.flexibleLoanPaydownCentavos,
+          note: 'Cycle leftover chunk (${cycle.cycleLabel})',
+          userId: userId,
+          nowIso: now,
+        );
+      }
+
       for (final grant in plan.bucketAllocation.grants) {
         await txn.update(
           'bucket_list_items',
@@ -928,6 +1005,7 @@ class BudgetRepository {
     int? customNeedsPct,
     int? customWantsPct,
     int? customSavingsPct,
+    String? targetFlexibleLoanId,
     String userId = localOwnerUserId,
     String? nowIso,
   }) async {
@@ -945,6 +1023,30 @@ class BudgetRepository {
         throw StateError('Active payday cycle "$cycleId" not found.');
       }
       final activeCycle = PaydayCycleModel.fromMap(cycleRows.first);
+
+      RecurringItemModel? targetLoan;
+      if (mode == ExtraIncomeMode.flexibleLoan) {
+        if (targetFlexibleLoanId == null || targetFlexibleLoanId.isEmpty) {
+          throw ArgumentError(
+            'targetFlexibleLoanId is required when allocation mode is flexible_loan.',
+          );
+        }
+        final loanRows = await txn.query(
+          'recurring_items',
+          where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
+          whereArgs: <Object?>[targetFlexibleLoanId, userId],
+          limit: 1,
+        );
+        if (loanRows.isEmpty) {
+          throw StateError('Flexible loan "$targetFlexibleLoanId" not found.');
+        }
+        targetLoan = RecurringItemModel.fromMap(loanRows.first);
+        if (!targetLoan.isFlexibleLoan) {
+          throw ArgumentError(
+            'Item "${targetLoan.name}" is not a flexible loan.',
+          );
+        }
+      }
 
       final savingsGoals = (await txn.query(
         'savings_goals',
@@ -973,6 +1075,8 @@ class BudgetRepository {
         customNeedsPct: customNeedsPct,
         customWantsPct: customWantsPct,
         customSavingsPct: customSavingsPct,
+        targetFlexibleLoanRemainingCentavos:
+            targetLoan?.remainingBalanceCentavos,
       );
 
       await txn.insert('income_entries', <String, Object?>{
@@ -989,6 +1093,20 @@ class BudgetRepository {
         'deleted_at': null,
         'sync_status': 'dirty',
       });
+
+      if (mode == ExtraIncomeMode.flexibleLoan &&
+          targetLoan != null &&
+          plan.flexibleLoanDeltaCentavos > 0) {
+        await _applyFlexibleLoanPaymentTxn(
+          txn,
+          loan: targetLoan,
+          cycleId: activeCycle.id,
+          appliedAmountCentavos: plan.flexibleLoanDeltaCentavos,
+          note: 'Extra income: ${title.trim()}',
+          userId: userId,
+          nowIso: now,
+        );
+      }
 
       final updatedCycle = activeCycle.copyWith(
         netIncomeCentavos: activeCycle.netIncomeCentavos + amountCentavos,
@@ -1198,7 +1316,10 @@ class BudgetRepository {
   }
 
   /// Marks [item] paid inside [cycleId] and advances its installment counter.
-  Future<void> markRecurringItemPaidInCycle({
+  ///
+  /// Returns true when this payment settled the final installment and marked the
+  /// loan paid off (`is_active = 0`).
+  Future<bool> markRecurringItemPaidInCycle({
     required String cycleId,
     required RecurringItemModel item,
     String userId = localOwnerUserId,
@@ -1207,7 +1328,7 @@ class BudgetRepository {
     final db = await _db.open();
     final now = nowIso ?? TimeManila.nowManilaIso();
 
-    await db.transaction((txn) async {
+    return db.transaction((txn) async {
       final existing = await txn.query(
         'recurring_payments',
         columns: <String>['id'],
@@ -1217,7 +1338,7 @@ class BudgetRepository {
         limit: 1,
       );
       if (existing.isNotEmpty) {
-        return;
+        return false;
       }
 
       await txn.insert('recurring_payments', <String, Object?>{
@@ -1228,6 +1349,7 @@ class BudgetRepository {
         'amount_centavos': item.amountCentavos,
         'status': 'paid',
         'paid_at': now,
+        'note': null,
         'updated_at': now,
         'server_updated_at': null,
         'deleted_at': null,
@@ -1238,6 +1360,7 @@ class BudgetRepository {
       final nextPaid = total != null
           ? min(total, item.paidInstallments + 1)
           : item.paidInstallments + 1;
+      final paidOffNow = total != null && nextPaid >= total && item.isActive;
       final stillActive =
           total != null && nextPaid >= total ? 0 : (item.isActive ? 1 : 0);
 
@@ -1252,7 +1375,200 @@ class BudgetRepository {
         where: 'id = ? AND user_id = ?',
         whereArgs: <Object?>[item.id, userId],
       );
+      return paidOffNow;
     });
+  }
+
+  /// Applies a chunk payment toward a [RecurringItemType.flexibleLoan] inside
+  /// one transaction, optionally debiting Fun Money or a Savings goal.
+  Future<FlexibleLoanPaymentResult> recordFlexibleLoanChunkPayment({
+    required String cycleId,
+    required String loanId,
+    required int amountCentavos,
+    required FlexibleLoanPaymentSource source,
+    String? sourceSavingsGoalId,
+    String? note,
+    String userId = localOwnerUserId,
+    String? nowIso,
+  }) async {
+    if (amountCentavos <= 0) {
+      throw ArgumentError.value(
+        amountCentavos,
+        'amountCentavos',
+        'Chunk payment amount must be greater than zero.',
+      );
+    }
+
+    final db = await _db.open();
+    final now = nowIso ?? TimeManila.nowManilaIso();
+
+    return db.transaction((txn) async {
+      final loanRows = await txn.query(
+        'recurring_items',
+        where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
+        whereArgs: <Object?>[loanId, userId],
+        limit: 1,
+      );
+      if (loanRows.isEmpty) {
+        throw StateError('Flexible loan "$loanId" not found.');
+      }
+      final loan = RecurringItemModel.fromMap(loanRows.first);
+      if (!loan.isFlexibleLoan) {
+        throw ArgumentError(
+          'Recurring item "${loan.name}" is not a flexible loan.',
+        );
+      }
+
+      final appliedAmount = min(amountCentavos, loan.remainingBalanceCentavos);
+      if (appliedAmount <= 0) {
+        return FlexibleLoanPaymentResult(
+          updatedLoan: loan,
+          appliedAmountCentavos: 0,
+          reachedPaidOff: loan.isPaidOff,
+        );
+      }
+
+      final cleanNote =
+          (note != null && note.trim().isNotEmpty) ? note.trim() : null;
+
+      switch (source) {
+        case FlexibleLoanPaymentSource.externalCash:
+          break;
+        case FlexibleLoanPaymentSource.funMoney:
+          await txn.insert('expenses', <String, Object?>{
+            'id': _uuid.v4(),
+            'user_id': userId,
+            'cycle_id': cycleId,
+            'bucket_list_item_id': null,
+            'bucket': ExpenseBucket.funMoney.dbValue,
+            'category': 'Loan Payment',
+            'note': cleanNote ?? 'Chunk payment: ${loan.name}',
+            'amount_centavos': appliedAmount,
+            'spent_at': now,
+            'updated_at': now,
+            'server_updated_at': null,
+            'deleted_at': null,
+            'sync_status': 'dirty',
+          });
+        case FlexibleLoanPaymentSource.savingsGoal:
+          if (sourceSavingsGoalId == null || sourceSavingsGoalId.isEmpty) {
+            throw ArgumentError(
+              'sourceSavingsGoalId is required when paying from a savings goal.',
+            );
+          }
+          final goalRows = await txn.query(
+            'savings_goals',
+            where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
+            whereArgs: <Object?>[sourceSavingsGoalId, userId],
+            limit: 1,
+          );
+          if (goalRows.isEmpty) {
+            throw StateError('Savings goal "$sourceSavingsGoalId" not found.');
+          }
+          final goal = SavingsGoalModel.fromMap(goalRows.first);
+          if (goal.currentCentavos < appliedAmount) {
+            throw ArgumentError(
+              'Insufficient balance in "${goal.name}" for this chunk payment.',
+            );
+          }
+          final newGoalBalance = goal.currentCentavos - appliedAmount;
+          await txn.insert('savings_transactions', <String, Object?>{
+            'id': _uuid.v4(),
+            'user_id': userId,
+            'goal_id': goal.id,
+            'cycle_id': cycleId,
+            'tx_type': 'withdrawal',
+            'amount_centavos': appliedAmount,
+            'note': cleanNote ?? 'Flexible loan chunk (${loan.name})',
+            'tx_date': now,
+            'updated_at': now,
+            'server_updated_at': null,
+            'deleted_at': null,
+            'sync_status': 'dirty',
+          });
+          await txn.update(
+            'savings_goals',
+            <String, Object?>{
+              'current_centavos': newGoalBalance,
+              'updated_at': now,
+              'sync_status': 'dirty',
+            },
+            where: 'id = ? AND user_id = ?',
+            whereArgs: <Object?>[goal.id, userId],
+          );
+      }
+
+      return _applyFlexibleLoanPaymentTxn(
+        txn,
+        loan: loan,
+        cycleId: cycleId,
+        appliedAmountCentavos: appliedAmount,
+        note: cleanNote ??
+            switch (source) {
+              FlexibleLoanPaymentSource.externalCash => 'Extra / spare cash',
+              FlexibleLoanPaymentSource.funMoney => 'From Fun money',
+              FlexibleLoanPaymentSource.savingsGoal => 'From Savings',
+            },
+        userId: userId,
+        nowIso: now,
+      );
+    });
+  }
+
+  Future<FlexibleLoanPaymentResult> _applyFlexibleLoanPaymentTxn(
+    Transaction txn, {
+    required RecurringItemModel loan,
+    required String cycleId,
+    required int appliedAmountCentavos,
+    required String? note,
+    required String userId,
+    required String nowIso,
+  }) async {
+    await txn.insert('recurring_payments', <String, Object?>{
+      'id': _uuid.v4(),
+      'user_id': userId,
+      'cycle_id': cycleId,
+      'recurring_item_id': loan.id,
+      'amount_centavos': appliedAmountCentavos,
+      'status': 'paid',
+      'paid_at': nowIso,
+      'note': note,
+      'updated_at': nowIso,
+      'server_updated_at': null,
+      'deleted_at': null,
+      'sync_status': 'dirty',
+    });
+
+    final principal = loan.principalCentavos ?? (loan.paidCentavos + appliedAmountCentavos);
+    final nextPaidCentavos = min(principal, loan.paidCentavos + appliedAmountCentavos);
+    final nextPaidInstallments = loan.paidInstallments + 1;
+    final reachedPaidOff = nextPaidCentavos >= principal;
+
+    await txn.update(
+      'recurring_items',
+      <String, Object?>{
+        'paid_centavos': nextPaidCentavos,
+        'paid_installments': nextPaidInstallments,
+        'is_active': reachedPaidOff ? 0 : 1,
+        'updated_at': nowIso,
+        'sync_status': 'dirty',
+      },
+      where: 'id = ? AND user_id = ?',
+      whereArgs: <Object?>[loan.id, userId],
+    );
+
+    final updatedLoan = loan.copyWith(
+      paidCentavos: nextPaidCentavos,
+      paidInstallments: nextPaidInstallments,
+      isActive: !reachedPaidOff,
+      updatedAt: nowIso,
+      syncStatus: 'dirty',
+    );
+    return FlexibleLoanPaymentResult(
+      updatedLoan: updatedLoan,
+      appliedAmountCentavos: appliedAmountCentavos,
+      reachedPaidOff: reachedPaidOff,
+    );
   }
 
   /// Computes live Start-of-Day Daily Spendable for the active cycle.

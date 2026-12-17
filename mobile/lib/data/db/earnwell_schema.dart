@@ -1,7 +1,9 @@
-/// SQLite v1 schema definitions and sync table ordering for EarnWell.
+/// SQLite v2 schema definitions, v1->v2 migration, and sync ordering for EarnWell.
 library;
 
-const int earnWellSchemaVersion = 1;
+import 'package:sqflite/sqflite.dart';
+
+const int earnWellSchemaVersion = 2;
 const String localOwnerUserId = 'local_owner';
 
 /// Topological parent-before-child ordering for delta sync and local claim.
@@ -17,7 +19,47 @@ const List<String> syncedTableNames = <String>[
   'expenses',
 ];
 
-/// Returns all DDL statements required to initialize SQLite schema v1.
+const String _createRecurringItemsV2Sql = '''
+CREATE TABLE recurring_items (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  item_type TEXT NOT NULL CHECK (item_type IN ('salary_deduction', 'manual_bill', 'manual_loan', 'flexible_loan')),
+  amount_centavos INTEGER NOT NULL CHECK (amount_centavos >= 0),
+  due_day INTEGER CHECK (due_day IS NULL OR (due_day >= 1 AND due_day <= 31)),
+  total_installments INTEGER CHECK (total_installments IS NULL OR total_installments > 0),
+  paid_installments INTEGER NOT NULL DEFAULT 0 CHECK (paid_installments >= 0),
+  is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+  billing_frequency TEXT NOT NULL DEFAULT 'monthly' CHECK (billing_frequency IN ('monthly', 'per_payday', 'flexible')),
+  principal_centavos INTEGER CHECK (principal_centavos IS NULL OR principal_centavos > 0),
+  paid_centavos INTEGER NOT NULL DEFAULT 0 CHECK (paid_centavos >= 0),
+  priority INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL,
+  server_updated_at TEXT,
+  deleted_at TEXT,
+  sync_status TEXT NOT NULL DEFAULT 'dirty' CHECK (sync_status IN ('dirty', 'clean'))
+)
+''';
+
+const String _createIncomeEntriesV2Sql = '''
+CREATE TABLE income_entries (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  cycle_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  source_type TEXT NOT NULL CHECK (source_type IN ('salary', 'extra')),
+  amount_centavos INTEGER NOT NULL CHECK (amount_centavos >= 0),
+  allocation_mode TEXT NOT NULL CHECK (allocation_mode IN ('standard', 'savings_only', 'custom', 'flexible_loan')),
+  received_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  server_updated_at TEXT,
+  deleted_at TEXT,
+  sync_status TEXT NOT NULL DEFAULT 'dirty' CHECK (sync_status IN ('dirty', 'clean')),
+  FOREIGN KEY (cycle_id) REFERENCES payday_cycles (id) ON DELETE CASCADE
+)
+''';
+
+/// Returns all DDL statements required to initialize SQLite schema v2.
 List<String> get createTableStatements => <String>[
       '''
 CREATE TABLE users (
@@ -31,23 +73,7 @@ CREATE TABLE users (
   updated_at TEXT NOT NULL
 )
 ''',
-      '''
-CREATE TABLE recurring_items (
-  id TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL,
-  name TEXT NOT NULL,
-  item_type TEXT NOT NULL CHECK (item_type IN ('salary_deduction', 'manual_bill', 'manual_loan')),
-  amount_centavos INTEGER NOT NULL CHECK (amount_centavos >= 0),
-  due_day INTEGER CHECK (due_day IS NULL OR (due_day >= 1 AND due_day <= 31)),
-  total_installments INTEGER CHECK (total_installments IS NULL OR total_installments > 0),
-  paid_installments INTEGER NOT NULL DEFAULT 0 CHECK (paid_installments >= 0),
-  is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
-  updated_at TEXT NOT NULL,
-  server_updated_at TEXT,
-  deleted_at TEXT,
-  sync_status TEXT NOT NULL DEFAULT 'dirty' CHECK (sync_status IN ('dirty', 'clean'))
-)
-''',
+      _createRecurringItemsV2Sql,
       '''
 CREATE TABLE payday_cycles (
   id TEXT PRIMARY KEY,
@@ -75,23 +101,7 @@ CREATE TABLE payday_cycles (
   sync_status TEXT NOT NULL DEFAULT 'dirty' CHECK (sync_status IN ('dirty', 'clean'))
 )
 ''',
-      '''
-CREATE TABLE income_entries (
-  id TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL,
-  cycle_id TEXT NOT NULL,
-  title TEXT NOT NULL,
-  source_type TEXT NOT NULL CHECK (source_type IN ('salary', 'extra')),
-  amount_centavos INTEGER NOT NULL CHECK (amount_centavos >= 0),
-  allocation_mode TEXT NOT NULL CHECK (allocation_mode IN ('standard', 'savings_only', 'custom')),
-  received_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  server_updated_at TEXT,
-  deleted_at TEXT,
-  sync_status TEXT NOT NULL DEFAULT 'dirty' CHECK (sync_status IN ('dirty', 'clean')),
-  FOREIGN KEY (cycle_id) REFERENCES payday_cycles (id) ON DELETE CASCADE
-)
-''',
+      _createIncomeEntriesV2Sql,
       '''
 CREATE TABLE recurring_payments (
   id TEXT PRIMARY KEY,
@@ -101,6 +111,7 @@ CREATE TABLE recurring_payments (
   amount_centavos INTEGER NOT NULL CHECK (amount_centavos >= 0),
   status TEXT NOT NULL CHECK (status IN ('paid', 'deferred')),
   paid_at TEXT,
+  note TEXT,
   updated_at TEXT NOT NULL,
   server_updated_at TEXT,
   deleted_at TEXT,
@@ -203,9 +214,58 @@ CREATE TABLE keyword_rules (
 
 /// Covering indexes for daily spendable queries, goal ledgers, and sync queues.
 List<String> get createIndexStatements => <String>[
-      'CREATE INDEX idx_expenses_cycle_bucket_date ON expenses (cycle_id, bucket, spent_at)',
-      'CREATE INDEX idx_savings_tx_goal ON savings_transactions (goal_id, tx_date)',
-      'CREATE INDEX idx_keyword_rules_user_kw ON keyword_rules (user_id, keyword)',
+      'CREATE INDEX IF NOT EXISTS idx_expenses_cycle_bucket_date ON expenses (cycle_id, bucket, spent_at)',
+      'CREATE INDEX IF NOT EXISTS idx_savings_tx_goal ON savings_transactions (goal_id, tx_date)',
+      'CREATE INDEX IF NOT EXISTS idx_keyword_rules_user_kw ON keyword_rules (user_id, keyword)',
       for (final table in syncedTableNames)
-        'CREATE INDEX idx_${table}_user_sync ON $table (user_id, sync_status)',
+        'CREATE INDEX IF NOT EXISTS idx_${table}_user_sync ON $table (user_id, sync_status)',
     ];
+
+/// Upgrades an existing SQLite v1 database to schema v2 without corrupting
+/// child foreign keys referencing `recurring_items`.
+Future<void> migrateV1ToV2(DatabaseExecutor db) async {
+  await db.execute('PRAGMA legacy_alter_table = ON;');
+  try {
+    await db.execute('ALTER TABLE recurring_items RENAME TO recurring_items_v1;');
+    await db.execute(_createRecurringItemsV2Sql);
+    await db.execute('''
+      INSERT INTO recurring_items (
+        id, user_id, name, item_type, amount_centavos, due_day,
+        total_installments, paid_installments, is_active,
+        billing_frequency, principal_centavos, paid_centavos, priority,
+        updated_at, server_updated_at, deleted_at, sync_status
+      )
+      SELECT
+        id, user_id, name, item_type, amount_centavos, due_day,
+        total_installments, paid_installments, is_active,
+        'monthly', NULL, 0, 1,
+        updated_at, server_updated_at, deleted_at, sync_status
+      FROM recurring_items_v1;
+    ''');
+    await db.execute('DROP TABLE recurring_items_v1;');
+
+    await db.execute('ALTER TABLE income_entries RENAME TO income_entries_v1;');
+    await db.execute(_createIncomeEntriesV2Sql);
+    await db.execute('''
+      INSERT INTO income_entries (
+        id, user_id, cycle_id, title, source_type,
+        amount_centavos, allocation_mode, received_at,
+        updated_at, server_updated_at, deleted_at, sync_status
+      )
+      SELECT
+        id, user_id, cycle_id, title, source_type,
+        amount_centavos, allocation_mode, received_at,
+        updated_at, server_updated_at, deleted_at, sync_status
+      FROM income_entries_v1;
+    ''');
+    await db.execute('DROP TABLE income_entries_v1;');
+
+    await db.execute('ALTER TABLE recurring_payments ADD COLUMN note TEXT;');
+
+    for (final indexSql in createIndexStatements) {
+      await db.execute(indexSql);
+    }
+  } finally {
+    await db.execute('PRAGMA legacy_alter_table = OFF;');
+  }
+}
