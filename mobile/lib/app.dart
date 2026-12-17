@@ -1,271 +1,288 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'core/theme/earnwell_theme.dart';
 import 'core/utils/currency_formatter.dart';
-import 'core/utils/time_manila.dart';
+import 'data/db/earnwell_database.dart';
+import 'data/repositories/budget_repository.dart';
+import 'features/onboarding/onboarding_screen.dart';
+import 'features/quick_add/quick_add_sheet.dart';
+import 'features/today/today_screen.dart';
+import 'state/earnwell_controller.dart';
 
 /// Root EarnWell application shell with 4 bottom pillars and center Quick-Add.
 class EarnWellApp extends StatefulWidget {
-  const EarnWellApp({super.key});
+  const EarnWellApp({
+    super.key,
+    this.controller,
+  });
+
+  final EarnWellController? controller;
 
   @override
   State<EarnWellApp> createState() => _EarnWellAppState();
 }
 
 class _EarnWellAppState extends State<EarnWellApp> {
+  late final EarnWellController _controller;
+  late final bool _ownsController;
+  EarnWellDatabase? _ownedDatabase;
   int _currentIndex = 0;
-  ThemeMode _themeMode = ThemeMode.dark;
-  bool _hideAmounts = false;
 
-  void _toggleTheme() {
-    setState(() {
-      _themeMode =
-          _themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
-    });
+  @override
+  void initState() {
+    super.initState();
+    if (widget.controller != null) {
+      _controller = widget.controller!;
+      _ownsController = false;
+    } else {
+      final db = EarnWellDatabase();
+      _ownedDatabase = db;
+      _controller = EarnWellController(
+        database: db,
+        repository: BudgetRepository(db),
+      );
+      _ownsController = true;
+    }
+
+    if (!_controller.isInitialized) {
+      unawaited(_controller.initialize());
+    }
   }
 
-  void _toggleHideAmounts() {
-    setState(() {
-      _hideAmounts = !_hideAmounts;
-    });
+  @override
+  void dispose() {
+    if (_ownsController) {
+      _controller.dispose();
+      unawaited(_ownedDatabase?.close());
+    }
+    super.dispose();
   }
 
-  Future<void> _openQuickAddSheet(BuildContext context) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (sheetContext) {
-        final theme = Theme.of(sheetContext);
-        return Padding(
-          padding: EdgeInsets.fromLTRB(
-            20,
-            16,
-            20,
-            24 + MediaQuery.viewInsetsOf(sheetContext).bottom,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Center(
-                child: Container(
-                  width: 36,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.outline,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: <Widget>[
-                  Icon(
-                    Icons.bolt_rounded,
-                    color: theme.colorScheme.primary,
-                    size: 20,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Quick Add Expense',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Offline quick entry parser and confirm strip will wire here in Phase 3.',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 20),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: () => Navigator.of(sheetContext).pop(),
-                  child: const Text('Close'),
-                ),
-              ),
-            ],
-          ),
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: _controller,
+      builder: (context, _) {
+        return MaterialApp(
+          title: 'EarnWell',
+          debugShowCheckedModeBanner: false,
+          themeMode: _controller.themeMode,
+          theme: EarnWellTheme.light(),
+          darkTheme: EarnWellTheme.dark(),
+          home: _buildRootContent(),
         );
       },
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'EarnWell',
-      debugShowCheckedModeBanner: false,
-      themeMode: _themeMode,
-      theme: EarnWellTheme.light(),
-      darkTheme: EarnWellTheme.dark(),
-      home: Builder(
-        builder: (homeContext) {
-          final theme = Theme.of(homeContext);
-          return Scaffold(
-            appBar: AppBar(
-              title: const Text(
-                'EarnWell',
-                style: TextStyle(fontWeight: FontWeight.w700),
-              ),
-              actions: <Widget>[
-                IconButton(
-                  key: const Key('toggle-hide-amounts'),
-                  tooltip: _hideAmounts ? 'Show amounts' : 'Hide amounts',
-                  onPressed: _toggleHideAmounts,
-                  icon: Icon(
-                    _hideAmounts
-                        ? Icons.visibility_off_outlined
-                        : Icons.visibility_outlined,
-                  ),
-                ),
-                IconButton(
-                  key: const Key('toggle-theme-mode'),
-                  tooltip: _themeMode == ThemeMode.dark
-                      ? 'Switch to light mode'
-                      : 'Switch to dark mode',
-                  onPressed: _toggleTheme,
-                  icon: Icon(
-                    _themeMode == ThemeMode.dark
-                        ? Icons.light_mode_outlined
-                        : Icons.dark_mode_outlined,
-                  ),
-                ),
-              ],
-            ),
-            body: IndexedStack(
-              index: _currentIndex,
-              children: <Widget>[
-                _PillarPlaceholderView(
-                  key: const Key('view-today'),
-                  icon: Icons.today_rounded,
-                  title: 'Today',
-                  subtitle: 'Daily Spendable & today expenses (${TimeManila.todayManilaYmd()})',
-                  previewLabel: 'Sample Daily Spendable',
-                  previewValue: CurrencyFormatter.formatCentavos(
-                    40000,
-                    hideAmounts: _hideAmounts,
-                  ),
-                ),
-                _PillarPlaceholderView(
-                  key: const Key('view-allocate'),
-                  icon: Icons.account_balance_wallet_outlined,
-                  title: 'Allocate',
-                  subtitle: 'Payday split wizard, manual bills/loans & payslip deductions',
-                  previewLabel: 'Sample Net Cycle',
-                  previewValue: CurrencyFormatter.formatCentavos(
-                    2000000,
-                    hideAmounts: _hideAmounts,
-                  ),
-                ),
-                _PillarPlaceholderView(
-                  key: const Key('view-goals'),
-                  icon: Icons.flag_outlined,
-                  title: 'Goals',
-                  subtitle: 'Savings ON/OFF auto-rebalance & Bucket List priorities',
-                  previewLabel: 'Sample Savings Target',
-                  previewValue: CurrencyFormatter.formatCentavos(
-                    6000000,
-                    hideAmounts: _hideAmounts,
-                  ),
-                ),
-                _PillarPlaceholderView(
-                  key: const Key('view-insights'),
-                  icon: Icons.insights_rounded,
-                  title: 'Insights',
-                  subtitle: 'Cycle comparisons, category trends & settings',
-                  previewLabel: 'Sample Saved This Cycle',
-                  previewValue: CurrencyFormatter.formatCentavos(
-                    240000,
-                    hideAmounts: _hideAmounts,
-                  ),
-                ),
-              ],
-            ),
-            bottomNavigationBar: Container(
-              decoration: BoxDecoration(
-                color: theme.navigationBarTheme.backgroundColor,
-                border: Border(
-                  top: BorderSide(color: theme.colorScheme.outline, width: 1),
-                ),
-              ),
-              child: SafeArea(
-                top: false,
-                child: SizedBox(
-                  height: 68,
-                  child: Row(
+  Widget _buildRootContent() {
+    if (!_controller.isInitialized) {
+      return Scaffold(
+        body: Center(
+          child: _controller.lastError != null
+              ? Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
-                      _BottomNavItem(
-                        key: const Key('nav-today'),
-                        icon: Icons.today_outlined,
-                        activeIcon: Icons.today_rounded,
-                        label: 'Today',
-                        selected: _currentIndex == 0,
-                        onTap: () => setState(() => _currentIndex = 0),
+                      const Icon(
+                        Icons.error_outline_rounded,
+                        color: EarnWellColors.rose,
+                        size: 36,
                       ),
-                      _BottomNavItem(
-                        key: const Key('nav-allocate'),
-                        icon: Icons.pie_chart_outline_rounded,
-                        activeIcon: Icons.pie_chart_rounded,
-                        label: 'Allocate',
-                        selected: _currentIndex == 1,
-                        onTap: () => setState(() => _currentIndex = 1),
+                      const SizedBox(height: 12),
+                      Text(
+                        _controller.lastError!,
+                        textAlign: TextAlign.center,
                       ),
-                      Expanded(
-                        child: Center(
-                          child: Semantics(
-                            button: true,
-                            label: 'Quick Add',
-                            child: Material(
-                              color: theme.colorScheme.primary,
-                              shape: const CircleBorder(),
-                              child: InkWell(
-                                key: const Key('nav-quick-add'),
-                                customBorder: const CircleBorder(),
-                                onTap: () => _openQuickAddSheet(homeContext),
-                                child: SizedBox(
-                                  width: 48,
-                                  height: 48,
-                                  child: Icon(
-                                    Icons.add_rounded,
-                                    color: theme.colorScheme.onPrimary,
-                                    size: 28,
-                                  ),
+                      const SizedBox(height: 16),
+                      FilledButton(
+                        onPressed: _controller.initialize,
+                        child: const Text('Retry'),
+                      ),
+                    ],
+                  ),
+                )
+              : const CircularProgressIndicator(),
+        ),
+      );
+    }
+
+    if (_controller.needsOnboarding) {
+      return OnboardingScreen(controller: _controller);
+    }
+
+    return Builder(
+      builder: (homeContext) {
+        final theme = Theme.of(homeContext);
+        final currency = _controller.currencyCode;
+        final hide = _controller.hideAmounts;
+        final cycle = _controller.activeCycle;
+
+        return Scaffold(
+          appBar: AppBar(
+            title: const Text(
+              'EarnWell',
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+            actions: <Widget>[
+              IconButton(
+                key: const Key('toggle-hide-amounts'),
+                tooltip: hide ? 'Show amounts' : 'Hide amounts',
+                onPressed: _controller.toggleHideAmounts,
+                icon: Icon(
+                  hide
+                      ? Icons.visibility_off_outlined
+                      : Icons.visibility_outlined,
+                ),
+              ),
+              IconButton(
+                key: const Key('toggle-theme-mode'),
+                tooltip: _controller.themeMode == ThemeMode.dark
+                    ? 'Switch to light mode'
+                    : 'Switch to dark mode',
+                onPressed: _controller.toggleThemeMode,
+                icon: Icon(
+                  _controller.themeMode == ThemeMode.dark
+                      ? Icons.light_mode_outlined
+                      : Icons.dark_mode_outlined,
+                ),
+              ),
+            ],
+          ),
+          body: IndexedStack(
+            index: _currentIndex,
+            children: <Widget>[
+              TodayScreen(
+                key: const Key('view-today'),
+                controller: _controller,
+                onOpenQuickAdd: () =>
+                    showQuickAddSheet(homeContext, _controller),
+              ),
+              _PillarPlaceholderView(
+                key: const Key('view-allocate'),
+                icon: Icons.account_balance_wallet_outlined,
+                title: 'Allocate',
+                subtitle:
+                    'Payday split wizard, manual bills/loans & payslip deductions',
+                previewLabel: 'Active cycle net pay',
+                previewValue: CurrencyFormatter.formatCentavos(
+                  cycle?.netIncomeCentavos ?? 0,
+                  currencyCode: currency,
+                  hideAmounts: hide,
+                ),
+              ),
+              _PillarPlaceholderView(
+                key: const Key('view-goals'),
+                icon: Icons.flag_outlined,
+                title: 'Goals',
+                subtitle:
+                    'Savings ON/OFF auto-rebalance & Bucket List priorities',
+                previewLabel: 'Total saved across goals',
+                previewValue: CurrencyFormatter.formatCentavos(
+                  _controller.savingsGoals.fold<int>(
+                    0,
+                    (sum, g) => sum + g.currentCentavos,
+                  ),
+                  currencyCode: currency,
+                  hideAmounts: hide,
+                ),
+              ),
+              _PillarPlaceholderView(
+                key: const Key('view-insights'),
+                icon: Icons.insights_rounded,
+                title: 'Insights',
+                subtitle: 'Cycle comparisons, category trends & settings',
+                previewLabel: 'Cycle savings allocation',
+                previewValue: CurrencyFormatter.formatCentavos(
+                  cycle?.savingsBudgetCentavos ?? 0,
+                  currencyCode: currency,
+                  hideAmounts: hide,
+                ),
+              ),
+            ],
+          ),
+          bottomNavigationBar: Container(
+            decoration: BoxDecoration(
+              color: theme.navigationBarTheme.backgroundColor,
+              border: Border(
+                top: BorderSide(color: theme.colorScheme.outline, width: 1),
+              ),
+            ),
+            child: SafeArea(
+              top: false,
+              child: SizedBox(
+                height: 68,
+                child: Row(
+                  children: <Widget>[
+                    _BottomNavItem(
+                      key: const Key('nav-today'),
+                      icon: Icons.today_outlined,
+                      activeIcon: Icons.today_rounded,
+                      label: 'Today',
+                      selected: _currentIndex == 0,
+                      onTap: () => setState(() => _currentIndex = 0),
+                    ),
+                    _BottomNavItem(
+                      key: const Key('nav-allocate'),
+                      icon: Icons.pie_chart_outline_rounded,
+                      activeIcon: Icons.pie_chart_rounded,
+                      label: 'Allocate',
+                      selected: _currentIndex == 1,
+                      onTap: () => setState(() => _currentIndex = 1),
+                    ),
+                    Expanded(
+                      child: Center(
+                        child: Semantics(
+                          button: true,
+                          label: 'Quick Add',
+                          child: Material(
+                            color: theme.colorScheme.primary,
+                            shape: const CircleBorder(),
+                            child: InkWell(
+                              key: const Key('nav-quick-add'),
+                              customBorder: const CircleBorder(),
+                              onTap: () =>
+                                  showQuickAddSheet(homeContext, _controller),
+                              child: SizedBox(
+                                width: 48,
+                                height: 48,
+                                child: Icon(
+                                  Icons.add_rounded,
+                                  color: theme.colorScheme.onPrimary,
+                                  size: 28,
                                 ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                      _BottomNavItem(
-                        key: const Key('nav-goals'),
-                        icon: Icons.flag_outlined,
-                        activeIcon: Icons.flag_rounded,
-                        label: 'Goals',
-                        selected: _currentIndex == 2,
-                        onTap: () => setState(() => _currentIndex = 2),
-                      ),
-                      _BottomNavItem(
-                        key: const Key('nav-insights'),
-                        icon: Icons.insights_outlined,
-                        activeIcon: Icons.insights_rounded,
-                        label: 'Insights',
-                        selected: _currentIndex == 3,
-                        onTap: () => setState(() => _currentIndex = 3),
-                      ),
-                    ],
-                  ),
+                    ),
+                    _BottomNavItem(
+                      key: const Key('nav-goals'),
+                      icon: Icons.flag_outlined,
+                      activeIcon: Icons.flag_rounded,
+                      label: 'Goals',
+                      selected: _currentIndex == 2,
+                      onTap: () => setState(() => _currentIndex = 2),
+                    ),
+                    _BottomNavItem(
+                      key: const Key('nav-insights'),
+                      icon: Icons.insights_outlined,
+                      activeIcon: Icons.insights_rounded,
+                      label: 'Insights',
+                      selected: _currentIndex == 3,
+                      onTap: () => setState(() => _currentIndex = 3),
+                    ),
+                  ],
                 ),
               ),
             ),
-          );
-        },
-      ),
+          ),
+        );
+      },
     );
   }
 }

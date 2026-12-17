@@ -44,6 +44,16 @@ abstract final class TimeManila {
     return end.difference(start).inDays;
   }
 
+  /// Adds [days] calendar days to a `YYYY-MM-DD` date string deterministically.
+  static String addDaysToYmd(String startYmd, int days) {
+    final start = _parseStrictYmd(startYmd);
+    final target = start.add(Duration(days: days));
+    final year = target.year.toString().padLeft(4, '0');
+    final month = target.month.toString().padLeft(2, '0');
+    final day = target.day.toString().padLeft(2, '0');
+    return '$year-$month-$day';
+  }
+
   static DateTime _parseStrictYmd(String ymd) {
     final match = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(ymd.trim());
     if (match == null) {

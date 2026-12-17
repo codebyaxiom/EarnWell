@@ -307,6 +307,7 @@ class BudgetRepository {
     required int netIncomeCentavos,
     List<RecurringItemModel>? confirmedManualBillsAndLoans,
     List<RecurringItemModel>? confirmedPayslipDeductions,
+    bool markManualBillsPaidOnStart = true,
     int needsPct = 50,
     int wantsPct = 30,
     int savingsPct = 20,
@@ -501,7 +502,7 @@ class BudgetRepository {
       });
 
       final allConfirmedItems = <RecurringItemModel>[
-        ...plan.confirmedManualBillsAndLoans,
+        if (markManualBillsPaidOnStart) ...plan.confirmedManualBillsAndLoans,
         ...plan.confirmedPayslipDeductions,
       ];
       for (final item in allConfirmedItems) {
@@ -867,6 +868,120 @@ class BudgetRepository {
       }
 
       return expense;
+    });
+  }
+
+  /// Soft-deletes an expense while preserving it for sync and 1-tap Undo.
+  Future<void> softDeleteExpense(
+    String expenseId, {
+    String userId = localOwnerUserId,
+    String? nowIso,
+  }) async {
+    final db = await _db.open();
+    final now = nowIso ?? TimeManila.nowManilaIso();
+    await db.update(
+      'expenses',
+      <String, Object?>{
+        'deleted_at': now,
+        'updated_at': now,
+        'sync_status': 'dirty',
+      },
+      where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
+      whereArgs: <Object?>[expenseId, userId],
+    );
+  }
+
+  /// Restores a previously soft-deleted expense (e.g. Undo SnackBar).
+  Future<void> restoreExpense(
+    String expenseId, {
+    String userId = localOwnerUserId,
+    String? nowIso,
+  }) async {
+    final db = await _db.open();
+    final now = nowIso ?? TimeManila.nowManilaIso();
+    await db.update(
+      'expenses',
+      <String, Object?>{
+        'deleted_at': null,
+        'updated_at': now,
+        'sync_status': 'dirty',
+      },
+      where: 'id = ? AND user_id = ?',
+      whereArgs: <Object?>[expenseId, userId],
+    );
+  }
+
+  /// Returns IDs of recurring items already marked paid inside [cycleId].
+  Future<Set<String>> listPaidRecurringItemIdsForCycle(
+    String cycleId, {
+    String userId = localOwnerUserId,
+  }) async {
+    final db = await _db.open();
+    final rows = await db.query(
+      'recurring_payments',
+      columns: <String>['recurring_item_id'],
+      where:
+          "user_id = ? AND cycle_id = ? AND status = 'paid' AND deleted_at IS NULL",
+      whereArgs: <Object?>[userId, cycleId],
+    );
+    return rows.map((r) => r['recurring_item_id']! as String).toSet();
+  }
+
+  /// Marks [item] paid inside [cycleId] and advances its installment counter.
+  Future<void> markRecurringItemPaidInCycle({
+    required String cycleId,
+    required RecurringItemModel item,
+    String userId = localOwnerUserId,
+    String? nowIso,
+  }) async {
+    final db = await _db.open();
+    final now = nowIso ?? TimeManila.nowManilaIso();
+
+    await db.transaction((txn) async {
+      final existing = await txn.query(
+        'recurring_payments',
+        columns: <String>['id'],
+        where:
+            "user_id = ? AND cycle_id = ? AND recurring_item_id = ? AND status = 'paid' AND deleted_at IS NULL",
+        whereArgs: <Object?>[userId, cycleId, item.id],
+        limit: 1,
+      );
+      if (existing.isNotEmpty) {
+        return;
+      }
+
+      await txn.insert('recurring_payments', <String, Object?>{
+        'id': _uuid.v4(),
+        'user_id': userId,
+        'cycle_id': cycleId,
+        'recurring_item_id': item.id,
+        'amount_centavos': item.amountCentavos,
+        'status': 'paid',
+        'paid_at': now,
+        'updated_at': now,
+        'server_updated_at': null,
+        'deleted_at': null,
+        'sync_status': 'dirty',
+      });
+
+      final total = item.totalInstallments;
+      final nextPaid = total != null
+          ? min(total, item.paidInstallments + 1)
+          : item.paidInstallments + 1;
+      final stillActive =
+          total != null && nextPaid >= total ? 0 : (item.isActive ? 1 : 0);
+
+      await txn.update(
+        'recurring_items',
+        <String, Object?>{
+          'paid_installments': nextPaid,
+          'is_active': stillActive,
+          'updated_at': now,
+          'sync_status': 'dirty',
+        },
+        where: 'id = ? AND user_id = ?',
+        whereArgs: <Object?>[item.id, userId],
+      );
     });
   }
 

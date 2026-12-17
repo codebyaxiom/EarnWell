@@ -6,7 +6,7 @@ project_name: "EarnWell"
 target_path: "D:\\Projects\\mobile_projects\\EarnWell"
 tech_stack: [Flutter, Dart, SQLite, Express, Node.js, Supabase, PostgreSQL, Vercel]
 created: 2026-12-13
-updated: 2026-12-14
+updated: 2026-12-17
 tags:
   - project
   - coding
@@ -18,7 +18,7 @@ tags:
 
 # EarnWell: Living Specification & Architectural Blueprint
 
-> **Status:** Phase 2 Complete (Centavo Financial Engine, Quick Parser & Offline Repository Verified) - Ready for Phase 3  
+> **Status:** Phase 3 Turn 1 Complete (Controller, Fast Onboarding, Today & Quick-Add Verified) - Ready for Phase 3 Turn 2  
 > **Author:** Jerald (`codebyaxiom`)  
 > **Workspace:** `D:\Projects\mobile_projects\EarnWell`  
 > **Android Package ID:** `com.axiom.earnwell`  
@@ -172,9 +172,9 @@ erDiagram
 ### Current Checkpoint
 | Field | Value |
 | :--- | :--- |
-| **Current Phase** | Phase 3 - 4-Pillar UI, Local Notifications & Usable Offline APK (Next) |
-| **Last Completed** | Phase 2 complete: pure Dart centavo domain models, `SavingsRebalancer`, `BucketListAllocator`, `PaydayAllocator`, `ExtraIncomeAllocator`, `DailySpendableCalculator`, `QuickEntryParser`, offline ACID `BudgetRepository`, `flutter analyze` (0 issues), and 25/25 Flutter unit + integration tests passing (`databaseFactoryFfiNoIsolate`). |
-| **Test Pass Rate** | 25 / 25 Flutter Tests (`core_utils` 4, `database_schema` 3, `app_shell` 1, `savings_and_bucket` 6, `payday_and_daily_spendable` 7, `quick_entry_parser` 3, `budget_repository` 1) \| 0 Analyze Issues \| 100% Vault Audit |
+| **Current Phase** | Phase 3 (Turn 2) - `Allocate` & `Goals` Screens (Next) |
+| **Last Completed** | Phase 3 Turn 1 complete: `EarnWellController` (`SharedPreferences` + SQLite), 2-step Fast Onboarding with live 50/30/20 preview, live `Today` screen (Daily Spendable ring, `"See the math"`, Fun Money card, Due-Soon Bills `"Mark paid"`, Today's expenses with soft-delete & Undo), live offline Quick-Add sheet with keyword learning, `flutter analyze` (0 issues), and 30/30 Flutter tests passing. |
+| **Test Pass Rate** | 30 / 30 Flutter Tests (`core_utils` 5, `database_schema` 3, `app_shell` 1, `savings_and_bucket` 6, `payday_and_daily_spendable` 7, `quick_entry_parser` 3, `budget_repository` 1, `phase3_turn1_ui` 4) \| 0 Analyze Issues \| 100% Vault Audit |
 | **Active Ports** | Backend Dev: `3011` \| Isolated Test: `3111` |
 | **Blockers** | None |
 

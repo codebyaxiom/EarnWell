@@ -29,6 +29,17 @@ void main() {
         '••••',
       );
     });
+
+    test('parses formatted currency strings into centavos cleanly', () {
+      expect(CurrencyFormatter.parseCentavos('20,000'), 2000000);
+      expect(CurrencyFormatter.parseCentavos('₱180.50'), 18050);
+      expect(CurrencyFormatter.parseCentavos('95.5'), 9550);
+      expect(CurrencyFormatter.parseCentavos('.5'), 50);
+      expect(CurrencyFormatter.parseCentavos('PHP 1,250.25'), 125025);
+      expect(CurrencyFormatter.parseCentavos('-50'), isNull);
+      expect(CurrencyFormatter.parseCentavos('abc'), isNull);
+      expect(CurrencyFormatter.parseCentavos('   '), isNull);
+    });
   });
 
   group('TimeManila', () {
@@ -42,10 +53,11 @@ void main() {
       expect(TimeManila.todayManilaYmd(clockUtc: sampleUtc), '2026-12-15');
     });
 
-    test('computes deterministic calendar days between YYYY-MM-DD dates', () {
+    test('computes deterministic calendar days and adds days across month boundaries', () {
       expect(TimeManila.daysBetweenYmd('2026-12-15', '2026-12-30'), 15);
       expect(TimeManila.daysBetweenYmd('2026-12-30', '2026-12-15'), -15);
       expect(TimeManila.daysBetweenYmd('2026-12-15', '2026-12-15'), 0);
+      expect(TimeManila.addDaysToYmd('2026-12-20', 15), '2027-01-04');
       expect(
         () => TimeManila.daysBetweenYmd('2026-02-30', '2026-03-01'),
         throwsFormatException,
