@@ -18,7 +18,7 @@ tags:
 
 # EarnWell: Living Specification & Architectural Blueprint
 
-> **Status:** Phase 3 Turn 1 Complete (Controller, Fast Onboarding, Today & Quick-Add Verified) - Ready for Phase 3 Turn 2  
+> **Status:** Phase 3 Turn 2 Complete (`Allocate` & `Goals` Verified) - Ready for Phase 3 Turn 3 (`Insights`, Settings & Notifications)  
 > **Author:** Jerald (`codebyaxiom`)  
 > **Workspace:** `D:\Projects\mobile_projects\EarnWell`  
 > **Android Package ID:** `com.axiom.earnwell`  
@@ -172,9 +172,9 @@ erDiagram
 ### Current Checkpoint
 | Field | Value |
 | :--- | :--- |
-| **Current Phase** | Phase 3 (Turn 2) - `Allocate` & `Goals` Screens (Next) |
-| **Last Completed** | Phase 3 Turn 1 complete: `EarnWellController` (`SharedPreferences` + SQLite), 2-step Fast Onboarding with live 50/30/20 preview, live `Today` screen (Daily Spendable ring, `"See the math"`, Fun Money card, Due-Soon Bills `"Mark paid"`, Today's expenses with soft-delete & Undo), live offline Quick-Add sheet with keyword learning, `flutter analyze` (0 issues), and 30/30 Flutter tests passing. |
-| **Test Pass Rate** | 30 / 30 Flutter Tests (`core_utils` 5, `database_schema` 3, `app_shell` 1, `savings_and_bucket` 6, `payday_and_daily_spendable` 7, `quick_entry_parser` 3, `budget_repository` 1, `phase3_turn1_ui` 4) \| 0 Analyze Issues \| 100% Vault Audit |
+| **Current Phase** | Phase 3 (Turn 3) - `Insights`, Settings, 6 Local Notifications, Biometric/PIN & JSON Backup (Next) |
+| **Last Completed** | Phase 3 Turn 2 complete: live `Allocate` screen (Payday Split Wizard with 3-Way Leftover Prompt, Payslip Deductions checklist, Deficit Guard, Extra Income allocator, and Recurring CRUD) and live `Goals` screen (Savings ON/OFF auto-rebalance, deposits/withdrawals, Unassigned Savings sweep, custom goals, and Bucket List priority waterfall with 7-day cooling-off + Ready-to-Buy), `flutter analyze` (0 issues), and 34/34 Flutter tests passing. |
+| **Test Pass Rate** | 34 / 34 Flutter Tests (`core_utils` 5, `database_schema` 3, `app_shell` 1, `savings_and_bucket` 6, `payday_and_daily_spendable` 7, `quick_entry_parser` 3, `budget_repository` 1, `phase3_turn1_ui` 4, `phase3_turn2_ui` 4) \| 0 Analyze Issues \| 100% Vault Audit |
 | **Active Ports** | Backend Dev: `3011` \| Isolated Test: `3111` |
 | **Blockers** | None |
 

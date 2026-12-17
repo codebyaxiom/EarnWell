@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 import '../../core/utils/time_manila.dart';
 import '../../domain/engine/daily_spendable_calculator.dart';
 import '../../domain/engine/payday_allocator.dart';
+import '../../domain/engine/savings_rebalancer.dart';
 import '../../domain/models/budget_models.dart';
 import '../db/earnwell_database.dart';
 import '../db/earnwell_schema.dart';
@@ -225,6 +226,275 @@ class BudgetRepository {
 
     await db.insert('bucket_list_items', item.toMap());
     return item;
+  }
+
+  Future<void> softDeleteRecurringItem(
+    String itemId, {
+    String userId = localOwnerUserId,
+    String? nowIso,
+  }) async {
+    final db = await _db.open();
+    final now = nowIso ?? TimeManila.nowManilaIso();
+    await db.update(
+      'recurring_items',
+      <String, Object?>{
+        'deleted_at': now,
+        'is_active': 0,
+        'updated_at': now,
+        'sync_status': 'dirty',
+      },
+      where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
+      whereArgs: <Object?>[itemId, userId],
+    );
+  }
+
+  Future<void> toggleRecurringItemActive(
+    String itemId, {
+    required bool isActive,
+    String userId = localOwnerUserId,
+    String? nowIso,
+  }) async {
+    final db = await _db.open();
+    await db.update(
+      'recurring_items',
+      <String, Object?>{
+        'is_active': isActive ? 1 : 0,
+        'updated_at': nowIso ?? TimeManila.nowManilaIso(),
+        'sync_status': 'dirty',
+      },
+      where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
+      whereArgs: <Object?>[itemId, userId],
+    );
+  }
+
+  Future<void> updateSavingsGoal({
+    required String goalId,
+    int? targetCentavos,
+    bool clearTarget = false,
+    int? allocationWeight,
+    String? targetDate,
+    bool clearTargetDate = false,
+    String userId = localOwnerUserId,
+    String? nowIso,
+  }) async {
+    final db = await _db.open();
+    final updates = <String, Object?>{
+      'updated_at': nowIso ?? TimeManila.nowManilaIso(),
+      'sync_status': 'dirty',
+    };
+    if (clearTarget) {
+      updates['target_centavos'] = null;
+    } else if (targetCentavos != null) {
+      updates['target_centavos'] = targetCentavos;
+    }
+    if (allocationWeight != null) {
+      updates['allocation_weight'] = allocationWeight;
+    }
+    if (clearTargetDate) {
+      updates['target_date'] = null;
+    } else if (targetDate != null) {
+      updates['target_date'] = targetDate;
+    }
+
+    await db.update(
+      'savings_goals',
+      updates,
+      where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
+      whereArgs: <Object?>[goalId, userId],
+    );
+  }
+
+  /// Records a manual deposit or withdrawal on [goalId] inside one transaction.
+  Future<int> recordManualSavingsTransaction({
+    required String goalId,
+    required int amountCentavos,
+    required bool isDeposit,
+    String? note,
+    String userId = localOwnerUserId,
+    String? nowIso,
+  }) async {
+    if (amountCentavos <= 0) {
+      throw ArgumentError.value(
+        amountCentavos,
+        'amountCentavos',
+        'Transaction amount must be > 0.',
+      );
+    }
+    final db = await _db.open();
+    final now = nowIso ?? TimeManila.nowManilaIso();
+
+    return db.transaction((txn) async {
+      final rows = await txn.query(
+        'savings_goals',
+        where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
+        whereArgs: <Object?>[goalId, userId],
+        limit: 1,
+      );
+      if (rows.isEmpty) {
+        throw StateError('Savings goal "$goalId" not found.');
+      }
+
+      final goal = SavingsGoalModel.fromMap(rows.first);
+      final current = goal.currentCentavos;
+      final newBalance =
+          isDeposit ? current + amountCentavos : max(0, current - amountCentavos);
+      final appliedAmount = isDeposit ? amountCentavos : (current - newBalance);
+
+      if (appliedAmount > 0) {
+        await txn.insert('savings_transactions', <String, Object?>{
+          'id': _uuid.v4(),
+          'user_id': userId,
+          'goal_id': goal.id,
+          'cycle_id': null,
+          'tx_type': isDeposit ? 'manual_deposit' : 'withdrawal',
+          'amount_centavos': appliedAmount,
+          'note': note?.trim() ??
+              (isDeposit ? 'Manual deposit' : 'Manual withdrawal'),
+          'tx_date': now,
+          'updated_at': now,
+          'server_updated_at': null,
+          'deleted_at': null,
+          'sync_status': 'dirty',
+        });
+
+        await txn.update(
+          'savings_goals',
+          <String, Object?>{
+            'current_centavos': newBalance,
+            'updated_at': now,
+            'sync_status': 'dirty',
+          },
+          where: 'id = ?',
+          whereArgs: <Object?>[goal.id],
+        );
+      }
+      return newBalance;
+    });
+  }
+
+  /// Sweeps holding `unassigned_savings_centavos` on [cycleId] into active goals.
+  Future<SavingsAllocationResult> sweepUnassignedSavingsToActiveGoals({
+    required String cycleId,
+    String userId = localOwnerUserId,
+    String? nowIso,
+  }) async {
+    final db = await _db.open();
+    final now = nowIso ?? TimeManila.nowManilaIso();
+
+    return db.transaction((txn) async {
+      final cycleRows = await txn.query(
+        'payday_cycles',
+        where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
+        whereArgs: <Object?>[cycleId, userId],
+        limit: 1,
+      );
+      if (cycleRows.isEmpty) {
+        throw StateError('Payday cycle "$cycleId" not found.');
+      }
+
+      final cycle = PaydayCycleModel.fromMap(cycleRows.first);
+      final unassigned = cycle.unassignedSavingsCentavos;
+      if (unassigned <= 0) {
+        return const SavingsAllocationResult(
+          totalRequestedCentavos: 0,
+          grants: <SavingsGoalGrant>[],
+          unassignedSavingsCentavos: 0,
+          totalAllocatedCentavos: 0,
+        );
+      }
+
+      final goals = (await txn.query(
+        'savings_goals',
+        where: 'user_id = ? AND deleted_at IS NULL',
+        whereArgs: <Object?>[userId],
+        orderBy: 'sort_order ASC, updated_at ASC',
+      ))
+          .map(SavingsGoalModel.fromMap)
+          .toList();
+
+      final allocation = SavingsRebalancer.allocate(
+        amountCentavos: unassigned,
+        goals: goals,
+      );
+
+      for (final grant in allocation.grants) {
+        await txn.insert('savings_transactions', <String, Object?>{
+          'id': _uuid.v4(),
+          'user_id': userId,
+          'goal_id': grant.goalId,
+          'cycle_id': cycleId,
+          'tx_type': 'sweep',
+          'amount_centavos': grant.amountCentavos,
+          'note': 'Swept from Unassigned Savings',
+          'tx_date': now,
+          'updated_at': now,
+          'server_updated_at': null,
+          'deleted_at': null,
+          'sync_status': 'dirty',
+        });
+        await txn.update(
+          'savings_goals',
+          <String, Object?>{
+            'current_centavos': grant.newCentavos,
+            'updated_at': now,
+            'sync_status': 'dirty',
+          },
+          where: 'id = ?',
+          whereArgs: <Object?>[grant.goalId],
+        );
+      }
+
+      await txn.update(
+        'payday_cycles',
+        <String, Object?>{
+          'unassigned_savings_centavos': allocation.unassignedSavingsCentavos,
+          'updated_at': now,
+          'sync_status': 'dirty',
+        },
+        where: 'id = ?',
+        whereArgs: <Object?>[cycleId],
+      );
+
+      return allocation;
+    });
+  }
+
+  Future<void> softDeleteBucketListItem(
+    String itemId, {
+    String userId = localOwnerUserId,
+    String? nowIso,
+  }) async {
+    final db = await _db.open();
+    final now = nowIso ?? TimeManila.nowManilaIso();
+    await db.update(
+      'bucket_list_items',
+      <String, Object?>{
+        'deleted_at': now,
+        'updated_at': now,
+        'sync_status': 'dirty',
+      },
+      where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
+      whereArgs: <Object?>[itemId, userId],
+    );
+  }
+
+  Future<void> updateBucketListPriority(
+    String itemId, {
+    required int priority,
+    String userId = localOwnerUserId,
+    String? nowIso,
+  }) async {
+    final db = await _db.open();
+    await db.update(
+      'bucket_list_items',
+      <String, Object?>{
+        'priority': priority,
+        'updated_at': nowIso ?? TimeManila.nowManilaIso(),
+        'sync_status': 'dirty',
+      },
+      where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
+      whereArgs: <Object?>[itemId, userId],
+    );
   }
 
   Future<List<KeywordRuleModel>> listKeywordRules({

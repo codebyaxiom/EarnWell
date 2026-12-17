@@ -6,6 +6,8 @@ import 'core/theme/earnwell_theme.dart';
 import 'core/utils/currency_formatter.dart';
 import 'data/db/earnwell_database.dart';
 import 'data/repositories/budget_repository.dart';
+import 'features/allocate/allocate_screen.dart';
+import 'features/goals/goals_screen.dart';
 import 'features/onboarding/onboarding_screen.dart';
 import 'features/quick_add/quick_add_sheet.dart';
 import 'features/today/today_screen.dart';
@@ -161,34 +163,13 @@ class _EarnWellAppState extends State<EarnWellApp> {
                 onOpenQuickAdd: () =>
                     showQuickAddSheet(homeContext, _controller),
               ),
-              _PillarPlaceholderView(
+              AllocateScreen(
                 key: const Key('view-allocate'),
-                icon: Icons.account_balance_wallet_outlined,
-                title: 'Allocate',
-                subtitle:
-                    'Payday split wizard, manual bills/loans & payslip deductions',
-                previewLabel: 'Active cycle net pay',
-                previewValue: CurrencyFormatter.formatCentavos(
-                  cycle?.netIncomeCentavos ?? 0,
-                  currencyCode: currency,
-                  hideAmounts: hide,
-                ),
+                controller: _controller,
               ),
-              _PillarPlaceholderView(
+              GoalsScreen(
                 key: const Key('view-goals'),
-                icon: Icons.flag_outlined,
-                title: 'Goals',
-                subtitle:
-                    'Savings ON/OFF auto-rebalance & Bucket List priorities',
-                previewLabel: 'Total saved across goals',
-                previewValue: CurrencyFormatter.formatCentavos(
-                  _controller.savingsGoals.fold<int>(
-                    0,
-                    (sum, g) => sum + g.currentCentavos,
-                  ),
-                  currencyCode: currency,
-                  hideAmounts: hide,
-                ),
+                controller: _controller,
               ),
               _PillarPlaceholderView(
                 key: const Key('view-insights'),

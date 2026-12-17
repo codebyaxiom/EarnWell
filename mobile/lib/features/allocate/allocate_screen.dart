@@ -1,0 +1,398 @@
+import 'package:flutter/material.dart';
+
+import '../../core/theme/earnwell_theme.dart';
+import '../../core/utils/currency_formatter.dart';
+import '../../domain/models/budget_models.dart';
+import '../../state/earnwell_controller.dart';
+import 'payday_wizard_sheet.dart';
+
+/// Live Tab 2 (Allocate): Active cycle summary, Payday Split Wizard,
+/// mid-cycle Extra Income, Manual Bills & Loans, and Payslip Deductions.
+class AllocateScreen extends StatelessWidget {
+  const AllocateScreen({
+    super.key,
+    required this.controller,
+  });
+
+  final EarnWellController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cycle = controller.activeCycle;
+    final currency = controller.currencyCode;
+    final hide = controller.hideAmounts;
+    final manualItems = controller.manualBillsAndLoans;
+    final payslipItems = controller.payslipDeductions;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+      children: <Widget>[
+        Card(
+          key: const Key('allocate-cycle-card'),
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: <Widget>[
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            cycle?.cycleLabel ?? 'No active cycle',
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            cycle != null
+                                ? 'Net pay: ${CurrencyFormatter.formatCentavos(cycle.netIncomeCentavos, currencyCode: currency, hideAmounts: hide)} · Bills: ${CurrencyFormatter.formatCentavos(cycle.billsReservedCentavos, currencyCode: currency, hideAmounts: hide)}'
+                                : 'Run a payday split to create your first cycle.',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                if (cycle != null) ...<Widget>[
+                  const SizedBox(height: 14),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: _AllocationMetricTile(
+                          label: 'Needs (${cycle.needsPct}%)',
+                          value: CurrencyFormatter.formatCentavos(
+                            cycle.needsBudgetCentavos,
+                            currencyCode: currency,
+                            hideAmounts: hide,
+                          ),
+                          accent: EarnWellColors.emerald,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _AllocationMetricTile(
+                          label: 'Fun money',
+                          value: CurrencyFormatter.formatCentavos(
+                            cycle.funBudgetCentavos,
+                            currencyCode: currency,
+                            hideAmounts: hide,
+                          ),
+                          accent: EarnWellColors.indigo,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: _AllocationMetricTile(
+                          label: 'Bucket list',
+                          value: CurrencyFormatter.formatCentavos(
+                            cycle.bucketBudgetCentavos,
+                            currencyCode: currency,
+                            hideAmounts: hide,
+                          ),
+                          accent: EarnWellColors.amber,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _AllocationMetricTile(
+                          label: 'Savings (${cycle.savingsPct}%)',
+                          value: CurrencyFormatter.formatCentavos(
+                            cycle.savingsBudgetCentavos,
+                            currencyCode: currency,
+                            hideAmounts: hide,
+                          ),
+                          accent: EarnWellColors.emerald,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 16),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: FilledButton.icon(
+                        key: const Key('allocate-new-payday-btn'),
+                        onPressed: () =>
+                            showPaydayWizardSheet(context, controller),
+                        icon: const Icon(Icons.account_balance_wallet_outlined,
+                            size: 18),
+                        label: const Text('New payday split'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    FilledButton.tonalIcon(
+                      key: const Key('allocate-extra-income-btn'),
+                      onPressed: cycle == null
+                          ? null
+                          : () => showExtraIncomeSheet(context, controller),
+                      icon: const Icon(Icons.add_rounded, size: 18),
+                      label: const Text('Extra income'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 20),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: <Widget>[
+            Text(
+              'Manual bills & loans',
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            OutlinedButton.icon(
+              key: const Key('allocate-add-recurring-btn'),
+              onPressed: () => showAddRecurringItemSheet(context, controller),
+              icon: const Icon(Icons.add_rounded, size: 18),
+              label: const Text('Add bill / loan'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (manualItems.isEmpty)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    'No manual bills or loans yet.',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Add rent, utilities, or credit card loans so EarnWell sets them aside before splitting 50/30/20.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          )
+        else
+          for (final item in manualItems)
+            _RecurringItemCard(
+              item: item,
+              currencyCode: currency,
+              hideAmounts: hide,
+              isPaidInCycle: controller.paidRecurringIdsInCycle.contains(item.id),
+              canMarkPaid: cycle != null &&
+                  item.isActive &&
+                  !controller.paidRecurringIdsInCycle.contains(item.id),
+              onMarkPaid: () async {
+                final messenger = ScaffoldMessenger.of(context);
+                await controller.markBillPaidInActiveCycle(item);
+                messenger.showSnackBar(
+                  SnackBar(content: Text('Marked ${item.name} paid.')),
+                );
+              },
+              onDelete: () => controller.deleteRecurringItem(item.id),
+            ),
+        const SizedBox(height: 20),
+        Text(
+          'Payslip deductions (auto-cut)',
+          style: theme.textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'Advances loan countdowns on payday without double-deducting net pay.',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 8),
+        if (payslipItems.isEmpty)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                'No payslip deductions tracked. Tap "Add bill / loan" above and pick Payslip deduction for SSS/Pag-IBIG/GSIS loans.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          )
+        else
+          for (final item in payslipItems)
+            _RecurringItemCard(
+              item: item,
+              currencyCode: currency,
+              hideAmounts: hide,
+              isPaidInCycle: controller.paidRecurringIdsInCycle.contains(item.id),
+              canMarkPaid: false,
+              onMarkPaid: null,
+              onDelete: () => controller.deleteRecurringItem(item.id),
+            ),
+      ],
+    );
+  }
+}
+
+class _AllocationMetricTile extends StatelessWidget {
+  const _AllocationMetricTile({
+    required this.label,
+    required this.value,
+    required this.accent,
+  });
+
+  final String label;
+  final String value;
+  final Color accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: theme.scaffoldBackgroundColor,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: theme.colorScheme.outline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            label,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            value,
+            style: EarnWellTheme.tabularStyle(
+              theme.textTheme.titleSmall!.copyWith(
+                fontWeight: FontWeight.w700,
+                color: accent,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RecurringItemCard extends StatelessWidget {
+  const _RecurringItemCard({
+    required this.item,
+    required this.currencyCode,
+    required this.hideAmounts,
+    required this.isPaidInCycle,
+    required this.canMarkPaid,
+    required this.onMarkPaid,
+    required this.onDelete,
+  });
+
+  final RecurringItemModel item;
+  final String currencyCode;
+  final bool hideAmounts;
+  final bool isPaidInCycle;
+  final bool canMarkPaid;
+  final VoidCallback? onMarkPaid;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final parts = <String>[];
+    if (item.dueDay != null) {
+      parts.add('Due day ${item.dueDay}');
+    }
+    if (item.totalInstallments != null) {
+      parts.add(
+        '${item.paidInstallments} of ${item.totalInstallments} paid · ${item.remainingInstallments} left',
+      );
+    }
+    if (!item.isActive) {
+      parts.add('Paid off');
+    } else if (isPaidInCycle) {
+      parts.add('Paid this cycle');
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      item.name,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (parts.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 2),
+                      Text(
+                        parts.join(' · '),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              Text(
+                CurrencyFormatter.formatCentavos(
+                  item.amountCentavos,
+                  currencyCode: currencyCode,
+                  hideAmounts: hideAmounts,
+                ),
+                style: EarnWellTheme.tabularStyle(
+                  theme.textTheme.bodyMedium!.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              if (canMarkPaid && onMarkPaid != null) ...<Widget>[
+                const SizedBox(width: 8),
+                FilledButton.tonal(
+                  onPressed: onMarkPaid,
+                  child: const Text('Mark paid'),
+                ),
+              ],
+              IconButton(
+                tooltip: 'Delete recurring item',
+                onPressed: onDelete,
+                icon: const Icon(Icons.delete_outline_rounded, size: 18),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

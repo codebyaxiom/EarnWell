@@ -72,17 +72,13 @@ void main() {
     // Switch across primary pillars cleanly.
     await tester.tap(find.byKey(const Key('nav-allocate')));
     await tester.pumpAndSettle();
-    expect(
-      find.text('Payday split wizard, manual bills/loans & payslip deductions'),
-      findsOneWidget,
-    );
+    expect(find.byKey(const Key('allocate-cycle-card')), findsOneWidget);
+    expect(find.text('New payday split'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('nav-goals')));
     await tester.pumpAndSettle();
-    expect(
-      find.text('Savings ON/OFF auto-rebalance & Bucket List priorities'),
-      findsOneWidget,
-    );
+    expect(find.byKey(const Key('goals-segment-savings')), findsOneWidget);
+    expect(find.text('Emergency Fund'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('nav-insights')));
     await tester.pumpAndSettle();

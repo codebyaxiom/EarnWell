@@ -5,6 +5,7 @@ import '../core/utils/time_manila.dart';
 import '../data/db/earnwell_database.dart';
 import '../data/repositories/budget_repository.dart';
 import '../domain/engine/daily_spendable_calculator.dart';
+import '../domain/engine/savings_rebalancer.dart';
 import '../domain/models/budget_models.dart';
 
 class OnboardingBillDraft {
@@ -75,6 +76,20 @@ class EarnWellController extends ChangeNotifier {
             !paidRecurringIdsInCycle.contains(item.id),
       )
       .toList(growable: false);
+
+  List<RecurringItemModel> get manualBillsAndLoans => recurringItems
+      .where((item) => item.itemType != RecurringItemType.salaryDeduction)
+      .toList(growable: false);
+
+  List<RecurringItemModel> get payslipDeductions => recurringItems
+      .where((item) => item.itemType == RecurringItemType.salaryDeduction)
+      .toList(growable: false);
+
+  List<SavingsSharePreview> get savingsSharePreviews =>
+      SavingsRebalancer.previewShares(savingsGoals);
+
+  int get totalSavedCentavos =>
+      savingsGoals.fold<int>(0, (sum, g) => sum + g.currentCentavos);
 
   /// Initializes preferences, opens SQLite, and loads active budget state.
   Future<void> initialize() async {
@@ -296,10 +311,324 @@ class EarnWellController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> saveRecurringItem({
+    String? id,
+    required String name,
+    required RecurringItemType itemType,
+    required int amountCentavos,
+    int? dueDay,
+    int? totalInstallments,
+    int paidInstallments = 0,
+  }) async {
+    lastError = null;
+    try {
+      await repository.upsertRecurringItem(
+        id: id,
+        name: name,
+        itemType: itemType,
+        amountCentavos: amountCentavos,
+        dueDay: dueDay,
+        totalInstallments: totalInstallments,
+        paidInstallments: paidInstallments,
+        nowIso: _nowTimestampIso(),
+      );
+      await _loadAllData();
+    } catch (err) {
+      lastError = 'Could not save recurring item: $err';
+      notifyListeners();
+      rethrow;
+    }
+    notifyListeners();
+  }
+
+  Future<void> deleteRecurringItem(String itemId) async {
+    lastError = null;
+    try {
+      await repository.softDeleteRecurringItem(
+        itemId,
+        nowIso: _nowTimestampIso(),
+      );
+      await _loadAllData();
+    } catch (err) {
+      lastError = 'Could not remove recurring item: $err';
+    }
+    notifyListeners();
+  }
+
+  Future<PaydayCycleStartResult> startNewPaydayCycle({
+    required String cycleLabel,
+    required PayCadence cadence,
+    required String startDate,
+    required String nextPaydayDate,
+    required int netIncomeCentavos,
+    required List<RecurringItemModel> confirmedManualBillsAndLoans,
+    required List<RecurringItemModel> confirmedPayslipDeductions,
+    bool markManualBillsPaidOnStart = false,
+    int needsPct = 50,
+    int wantsPct = 30,
+    int savingsPct = 20,
+    int funWantsPct = 50,
+    LeftoverStrategy leftoverStrategy = LeftoverStrategy.none,
+    int deficitCoverFromSavingsCentavos = 0,
+    String? deficitCoverGoalId,
+  }) async {
+    isLoading = true;
+    lastError = null;
+    notifyListeners();
+    try {
+      final result = await repository.startPaydayCycle(
+        cycleLabel: cycleLabel,
+        cadence: cadence,
+        startDate: startDate,
+        nextPaydayDate: nextPaydayDate,
+        netIncomeCentavos: netIncomeCentavos,
+        confirmedManualBillsAndLoans: confirmedManualBillsAndLoans,
+        confirmedPayslipDeductions: confirmedPayslipDeductions,
+        markManualBillsPaidOnStart: markManualBillsPaidOnStart,
+        needsPct: needsPct,
+        wantsPct: wantsPct,
+        savingsPct: savingsPct,
+        funWantsPct: funWantsPct,
+        leftoverStrategy: leftoverStrategy,
+        deficitCoverFromSavingsCentavos: deficitCoverFromSavingsCentavos,
+        deficitCoverGoalId: deficitCoverGoalId,
+        nowIso: _nowTimestampIso(),
+      );
+      await _loadAllData();
+      return result;
+    } catch (err) {
+      lastError = 'Could not start payday split: $err';
+      rethrow;
+    } finally {
+      isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<ExtraIncomeApplyResult> addExtraIncomeToActiveCycle({
+    required String title,
+    required int amountCentavos,
+    required ExtraIncomeMode mode,
+    int? customNeedsPct,
+    int? customWantsPct,
+    int? customSavingsPct,
+  }) async {
+    final cycle = activeCycle;
+    if (cycle == null) {
+      throw StateError('No active payday cycle available for extra income.');
+    }
+    lastError = null;
+    try {
+      final res = await repository.addExtraIncome(
+        cycleId: cycle.id,
+        title: title,
+        amountCentavos: amountCentavos,
+        mode: mode,
+        customNeedsPct: customNeedsPct,
+        customWantsPct: customWantsPct,
+        customSavingsPct: customSavingsPct,
+        nowIso: _nowTimestampIso(),
+      );
+      await _loadAllData();
+      notifyListeners();
+      return res;
+    } catch (err) {
+      lastError = 'Could not add extra income: $err';
+      notifyListeners();
+      rethrow;
+    }
+  }
+
+  Future<void> toggleSavingsGoal(
+    String goalId, {
+    required bool isActive,
+  }) async {
+    lastError = null;
+    try {
+      await repository.toggleSavingsGoal(
+        goalId,
+        isActive: isActive,
+        nowIso: _nowTimestampIso(),
+      );
+      await _loadAllData();
+    } catch (err) {
+      lastError = 'Could not update savings goal toggle: $err';
+    }
+    notifyListeners();
+  }
+
+  Future<SavingsGoalModel> createCustomSavingsGoal({
+    required String name,
+    SavingsGoalType goalType = SavingsGoalType.custom,
+    int? targetCentavos,
+    int allocationWeight = 25,
+    bool isActive = true,
+  }) async {
+    lastError = null;
+    try {
+      final created = await repository.addCustomSavingsGoal(
+        name: name,
+        goalType: goalType,
+        targetCentavos: targetCentavos,
+        allocationWeight: allocationWeight,
+        isActive: isActive,
+        nowIso: _nowTimestampIso(),
+      );
+      await _loadAllData();
+      notifyListeners();
+      return created;
+    } catch (err) {
+      lastError = 'Could not create savings goal: $err';
+      notifyListeners();
+      rethrow;
+    }
+  }
+
+  Future<void> setSavingsGoalTarget(String goalId, int? targetCentavos) async {
+    lastError = null;
+    try {
+      await repository.updateSavingsGoal(
+        goalId: goalId,
+        targetCentavos: targetCentavos,
+        clearTarget: targetCentavos == null,
+        nowIso: _nowTimestampIso(),
+      );
+      await _loadAllData();
+    } catch (err) {
+      lastError = 'Could not update savings target: $err';
+    }
+    notifyListeners();
+  }
+
+  Future<void> recordManualSavingsMove({
+    required String goalId,
+    required int amountCentavos,
+    required bool isDeposit,
+    String? note,
+  }) async {
+    lastError = null;
+    try {
+      await repository.recordManualSavingsTransaction(
+        goalId: goalId,
+        amountCentavos: amountCentavos,
+        isDeposit: isDeposit,
+        note: note,
+        nowIso: _nowTimestampIso(),
+      );
+      await _loadAllData();
+    } catch (err) {
+      lastError = 'Could not record savings transaction: $err';
+      notifyListeners();
+      rethrow;
+    }
+    notifyListeners();
+  }
+
+  Future<SavingsAllocationResult?> sweepUnassignedSavings() async {
+    final cycle = activeCycle;
+    if (cycle == null) {
+      return null;
+    }
+    lastError = null;
+    try {
+      final result = await repository.sweepUnassignedSavingsToActiveGoals(
+        cycleId: cycle.id,
+        nowIso: _nowTimestampIso(),
+      );
+      await _loadAllData();
+      notifyListeners();
+      return result;
+    } catch (err) {
+      lastError = 'Could not sweep unassigned savings: $err';
+      notifyListeners();
+      return null;
+    }
+  }
+
+  Future<BucketListItemModel> createBucketListItem({
+    required String title,
+    required BucketItemType itemType,
+    required int targetCentavos,
+    int? priority,
+    bool enableCoolingOff = true,
+    String? referenceUrl,
+  }) async {
+    lastError = null;
+    try {
+      final resolvedPriority = priority ??
+          (bucketListItems.isEmpty
+                  ? 0
+                  : bucketListItems
+                      .map((i) => i.priority)
+                      .reduce((a, b) => a > b ? a : b)) +
+              1;
+      final coolingUntil =
+          enableCoolingOff ? TimeManila.addDaysToYmd(todayYmd, 7) : null;
+
+      final created = await repository.addBucketListItem(
+        title: title,
+        itemType: itemType,
+        targetCentavos: targetCentavos,
+        priority: resolvedPriority,
+        coolingOffUntil: coolingUntil,
+        referenceUrl: referenceUrl,
+        nowIso: _nowTimestampIso(),
+      );
+      await _loadAllData();
+      notifyListeners();
+      return created;
+    } catch (err) {
+      lastError = 'Could not save bucket list item: $err';
+      notifyListeners();
+      rethrow;
+    }
+  }
+
+  Future<void> markBucketListItemBought(BucketListItemModel item) async {
+    final cycle = activeCycle;
+    if (cycle == null) {
+      throw StateError('No active payday cycle available.');
+    }
+    lastError = null;
+    final timestamp = _nowTimestampIso();
+    try {
+      await repository.logExpense(
+        cycleId: cycle.id,
+        bucket: ExpenseBucket.bucketList,
+        category: 'Bucket List',
+        amountCentavos: item.targetCentavos,
+        note: item.title,
+        bucketListItemId: item.id,
+        spentAtIso: timestamp,
+        nowIso: timestamp,
+      );
+      await _loadAllData();
+    } catch (err) {
+      lastError = 'Could not mark item purchased: $err';
+      notifyListeners();
+      rethrow;
+    }
+    notifyListeners();
+  }
+
+  Future<void> deleteBucketListItem(String itemId) async {
+    lastError = null;
+    try {
+      await repository.softDeleteBucketListItem(
+        itemId,
+        nowIso: _nowTimestampIso(),
+      );
+      await _loadAllData();
+    } catch (err) {
+      lastError = 'Could not remove bucket list item: $err';
+    }
+    notifyListeners();
+  }
+
   Future<void> _loadAllData() async {
     final cycle = await repository.getActiveCycle();
     activeCycle = cycle;
-    recurringItems = await repository.listRecurringItems();
+    recurringItems = await repository.listRecurringItems(activeOnly: false);
     savingsGoals = await repository.listSavingsGoals();
     bucketListItems = await repository.listBucketListItems();
     keywordRules = await repository.listKeywordRules();
