@@ -5,7 +5,7 @@ applies_to: [web, backend, mobile, ai-python]
 when_to_read: "When implementing auth, database queries, RLS, validation, or rate limiting"
 title: The 7 Doors of AppSec  -  Locking Vibe-Coded Applications
 created: 2026-11-21
-updated: 2026-11-21
+updated: 2026-12-20
 tags:
   - security
   - appsec
@@ -85,6 +85,7 @@ flowchart TD
 * **The Defensive Invariant:**
   * Apply Fixed Window or Token Bucket rate limiters (`express-rate-limit`, `rate-limiter-flexible`) to authentication, password reset, and AI routes.
   * Key rate limits by `userId` (or client IP with `trust proxy` enabled behind Vercel/Cloudflare).
+  * **Per-Client Buckets Only (`thachdv.it`):** Never share a single global rate-limit bucket across all users (one bot drains every token and triggers `429` for legitimate users). Partition buckets per client (IP, API key, or `userId`) with explicit `rate` and `burst` limits.
   * Return standard HTTP 429 ("Too Many Requests") with informative retry headers.
 
 ### 7. Door 7: Leftover Debug Endpoints & Git Leaks (60 Seconds)
@@ -94,6 +95,13 @@ flowchart TD
   * Never commit `.env` files to Git (`git ls-files "*.env"` must return 0 results).
   * Wrap all testing/debug routers in strict environment checks (`if (process.env.NODE_ENV !== 'production')`).
   * Run automated pre-launch audits (`/audit`) to verify cleanliness before deployment.
+
+---
+
+### Password Storage & Verification Standard (Bonus Invariant)
+* **Never use two-way encryption or fast raw hashes (MD5, SHA-256)** for passwords. If an encryption key leaks alongside the database, every password becomes plaintext, and GPUs crack unsalted fast hashes at billions per second.
+* **Use slow salted hashing:** Default to **Argon2id** (OWASP/NIST gold standard) or **bcrypt** (`cost` factor `10-12` with per-user salt) and verify via **constant-time comparison** (e.g., `bcrypt.compare`, `encoder.matches`).
+* **CPU Saturation Guard:** Because slow hashes are intentionally CPU-heavy, balance cost factor against login concurrency and protect auth endpoints with per-client rate limiting.
 
 ---
 

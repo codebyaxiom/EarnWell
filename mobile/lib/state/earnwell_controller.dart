@@ -1,10 +1,17 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/services/app_lock_service.dart';
+import '../core/services/notification_service.dart';
 import '../core/utils/time_manila.dart';
+import '../data/backup/local_backup_service.dart';
 import '../data/db/earnwell_database.dart';
 import '../data/repositories/budget_repository.dart';
+import '../domain/engine/bucket_list_allocator.dart';
 import '../domain/engine/daily_spendable_calculator.dart';
+import '../domain/engine/insights_calculator.dart';
 import '../domain/engine/payday_allocator.dart';
 import '../domain/engine/savings_rebalancer.dart';
 import '../domain/models/budget_models.dart';
@@ -31,16 +38,39 @@ class EarnWellController extends ChangeNotifier {
     required this.repository,
     SharedPreferences? prefs,
     String Function()? todayYmdProvider,
+    NotificationGateway? notificationGateway,
+    AppLockGateway? appLockGateway,
+    LocalBackupService? backupService,
   })  : _prefs = prefs,
         _hasCustomTodayProvider = todayYmdProvider != null,
-        _todayYmdProvider = todayYmdProvider ?? TimeManila.todayManilaYmd;
+        _todayYmdProvider = todayYmdProvider ?? TimeManila.todayManilaYmd,
+        notificationCoordinator = NotificationCoordinator(
+          notificationGateway ?? const NoopNotificationGateway(),
+        ),
+        appLockGateway = appLockGateway ?? const NoopAppLockGateway(),
+        backupService = backupService ?? LocalBackupService(database);
 
   static const String _prefCurrencyKey = 'earnwell_currency';
   static const String _prefThemeModeKey = 'earnwell_theme_mode';
   static const String _prefHideAmountsKey = 'earnwell_hide_amounts';
+  static const String _prefAppLockKey = 'earnwell_app_lock_enabled';
+  static const String _prefLastOverspendKey = 'earnwell_last_overspend_alert_ymd';
+  static const String _prefNotifBillsKey = 'earnwell_notif_bills';
+  static const String _prefNotifPaydayKey = 'earnwell_notif_payday';
+  static const String _prefNotifOverspendKey = 'earnwell_notif_overspend';
+  static const String _prefNotifGoalsKey = 'earnwell_notif_goals';
+  static const String _prefNotifDailyKey = 'earnwell_notif_daily';
+  static const String _prefNotifDailyHourKey = 'earnwell_notif_daily_hour';
+  static const String _prefNotifDailyMinuteKey = 'earnwell_notif_daily_minute';
+  static const String _prefNotifWeeklyKey = 'earnwell_notif_weekly';
+  static const String _prefNotifWeeklyHourKey = 'earnwell_notif_weekly_hour';
+  static const String _prefNotifWeeklyMinuteKey = 'earnwell_notif_weekly_minute';
 
   final EarnWellDatabase database;
   final BudgetRepository repository;
+  final NotificationCoordinator notificationCoordinator;
+  final AppLockGateway appLockGateway;
+  final LocalBackupService backupService;
   SharedPreferences? _prefs;
   final bool _hasCustomTodayProvider;
   final String Function() _todayYmdProvider;
@@ -52,8 +82,15 @@ class EarnWellController extends ChangeNotifier {
   String currencyCode = 'PHP';
   ThemeMode themeMode = ThemeMode.dark;
   bool hideAmounts = false;
+  bool appLockEnabled = false;
+  NotificationPreferences notificationPrefs = const NotificationPreferences();
+  String? lastOverspendAlertYmd;
 
   PaydayCycleModel? activeCycle;
+  List<PaydayCycleModel> allCycles = <PaydayCycleModel>[];
+  Map<String, List<ExpenseModel>> expensesByCycleId =
+      <String, List<ExpenseModel>>{};
+  String? selectedInsightsCycleId;
   DailySpendableSnapshot? dailySnapshot;
   List<ExpenseModel> cycleExpenses = <ExpenseModel>[];
   List<RecurringItemModel> recurringItems = <RecurringItemModel>[];
@@ -61,6 +98,17 @@ class EarnWellController extends ChangeNotifier {
   List<SavingsGoalModel> savingsGoals = <SavingsGoalModel>[];
   List<BucketListItemModel> bucketListItems = <BucketListItemModel>[];
   List<KeywordRuleModel> keywordRules = <KeywordRuleModel>[];
+
+  InsightsSnapshot get insightsSnapshot => InsightsCalculator.build(
+        cycles: allCycles,
+        expensesByCycleId: expensesByCycleId,
+        selectedCycleId: selectedInsightsCycleId ?? activeCycle?.id,
+        savingsGoals: savingsGoals,
+        flexibleLoans: flexibleLoans,
+      );
+
+  int get cycleSpentTotalCentavos =>
+      cycleExpenses.fold<int>(0, (sum, e) => sum + e.amountCentavos);
 
   String get todayYmd => _todayYmdProvider();
   bool get needsOnboarding => isInitialized && activeCycle == null;
@@ -145,9 +193,25 @@ class EarnWellController extends ChangeNotifier {
       final savedTheme = _prefs!.getString(_prefThemeModeKey);
       themeMode = savedTheme == 'light' ? ThemeMode.light : ThemeMode.dark;
       hideAmounts = _prefs!.getBool(_prefHideAmountsKey) ?? false;
+      appLockEnabled = _prefs!.getBool(_prefAppLockKey) ?? false;
+      lastOverspendAlertYmd = _prefs!.getString(_prefLastOverspendKey);
+      notificationPrefs = NotificationPreferences(
+        billRemindersEnabled: _prefs!.getBool(_prefNotifBillsKey) ?? true,
+        paydayReminderEnabled: _prefs!.getBool(_prefNotifPaydayKey) ?? true,
+        overspendWarningEnabled: _prefs!.getBool(_prefNotifOverspendKey) ?? true,
+        goalReachedEnabled: _prefs!.getBool(_prefNotifGoalsKey) ?? true,
+        dailyCheckInEnabled: _prefs!.getBool(_prefNotifDailyKey) ?? true,
+        dailyCheckInHour: _prefs!.getInt(_prefNotifDailyHourKey) ?? 20,
+        dailyCheckInMinute: _prefs!.getInt(_prefNotifDailyMinuteKey) ?? 0,
+        weeklySummaryEnabled: _prefs!.getBool(_prefNotifWeeklyKey) ?? true,
+        weeklySummaryHour: _prefs!.getInt(_prefNotifWeeklyHourKey) ?? 19,
+        weeklySummaryMinute: _prefs!.getInt(_prefNotifWeeklyMinuteKey) ?? 0,
+      );
 
+      await notificationCoordinator.initialize();
       await database.open();
       await _loadAllData();
+      await _syncNotifications();
       isInitialized = true;
     } catch (err) {
       lastError = 'Unable to initialize offline budget storage: $err';
@@ -256,6 +320,7 @@ class EarnWellController extends ChangeNotifier {
       );
 
       await _loadAllData();
+      await _syncNotifications();
       return result;
     } catch (err) {
       lastError = 'Could not start your first budget cycle: $err';
@@ -294,10 +359,25 @@ class EarnWellController extends ChangeNotifier {
       );
 
       await _loadAllData();
+      final isOverspent = dailySnapshot?.isOverspentToday ?? false;
+      if (isOverspent && bucket == ExpenseBucket.needs) {
+        final fired = await notificationCoordinator.maybeSendOverspendAlert(
+          prefs: notificationPrefs,
+          todayYmd: todayYmd,
+          lastOverspendAlertYmd: lastOverspendAlertYmd,
+          overspentByCentavos: dailySnapshot?.overspentByCentavos ?? 0,
+          currencyCode: currencyCode,
+        );
+        if (fired) {
+          lastOverspendAlertYmd = todayYmd;
+          _prefs ??= await SharedPreferences.getInstance();
+          await _prefs!.setString(_prefLastOverspendKey, todayYmd);
+        }
+      }
       notifyListeners();
       return (
         expense: expense,
-        isOverspentToday: dailySnapshot?.isOverspentToday ?? false,
+        isOverspentToday: isOverspent,
       );
     } catch (err) {
       lastError = 'Could not save expense: $err';
@@ -347,6 +427,7 @@ class EarnWellController extends ChangeNotifier {
         item: item,
         nowIso: _nowTimestampIso(),
       );
+      await notificationCoordinator.cancelBillRemindersForItem(item.id);
       await _loadAllData();
     } catch (err) {
       lastError = 'Could not mark "${item.name}" paid: $err';
@@ -385,6 +466,7 @@ class EarnWellController extends ChangeNotifier {
         nowIso: _nowTimestampIso(),
       );
       await _loadAllData();
+      await _syncNotifications();
     } catch (err) {
       lastError = 'Could not save recurring item: $err';
       notifyListeners();
@@ -436,7 +518,9 @@ class EarnWellController extends ChangeNotifier {
         itemId,
         nowIso: _nowTimestampIso(),
       );
+      await notificationCoordinator.cancelBillRemindersForItem(itemId);
       await _loadAllData();
+      await _syncNotifications();
     } catch (err) {
       lastError = 'Could not remove recurring item: $err';
     }
@@ -485,6 +569,12 @@ class EarnWellController extends ChangeNotifier {
         nowIso: _nowTimestampIso(),
       );
       await _loadAllData();
+      await _notifyGoalMilestones(
+        paydaySavingsGrants: result.plan.paydaySavingsAllocation.grants,
+        sweepSavingsGrants: result.plan.sweepSavingsAllocation.grants,
+        bucketGrants: result.plan.bucketAllocation.grants,
+      );
+      await _syncNotifications();
       return result;
     } catch (err) {
       lastError = 'Could not start payday split: $err';
@@ -522,6 +612,11 @@ class EarnWellController extends ChangeNotifier {
         nowIso: _nowTimestampIso(),
       );
       await _loadAllData();
+      await _notifyGoalMilestones(
+        paydaySavingsGrants: res.plan.savingsAllocation.grants,
+        bucketGrants: res.plan.bucketAllocation.grants,
+      );
+      await _syncNotifications();
       notifyListeners();
       return res;
     } catch (err) {
@@ -600,13 +695,28 @@ class EarnWellController extends ChangeNotifier {
   }) async {
     lastError = null;
     try {
-      await repository.recordManualSavingsTransaction(
+      final beforeGoal = savingsGoals
+          .where((g) => g.id == goalId)
+          .cast<SavingsGoalModel?>()
+          .firstWhere((_) => true, orElse: () => null);
+      final newBalance = await repository.recordManualSavingsTransaction(
         goalId: goalId,
         amountCentavos: amountCentavos,
         isDeposit: isDeposit,
         note: note,
         nowIso: _nowTimestampIso(),
       );
+      if (isDeposit &&
+          beforeGoal != null &&
+          beforeGoal.targetCentavos != null &&
+          beforeGoal.currentCentavos < beforeGoal.targetCentavos! &&
+          newBalance >= beforeGoal.targetCentavos!) {
+        await notificationCoordinator.sendGoalReachedAlert(
+          prefs: notificationPrefs,
+          name: beforeGoal.name,
+          isBucketList: false,
+        );
+      }
       await _loadAllData();
     } catch (err) {
       lastError = 'Could not record savings transaction: $err';
@@ -628,6 +738,7 @@ class EarnWellController extends ChangeNotifier {
         nowIso: _nowTimestampIso(),
       );
       await _loadAllData();
+      await _notifyGoalMilestones(paydaySavingsGrants: result.grants);
       notifyListeners();
       return result;
     } catch (err) {
@@ -717,9 +828,202 @@ class EarnWellController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void selectInsightsCycle(String cycleId) {
+    selectedInsightsCycleId = cycleId;
+    notifyListeners();
+  }
+
+  Future<({bool ok, String? message})> setAppLockEnabled(bool enabled) async {
+    if (!enabled) {
+      appLockEnabled = false;
+      _prefs ??= await SharedPreferences.getInstance();
+      await _prefs!.setBool(_prefAppLockKey, false);
+      notifyListeners();
+      return (ok: true, message: 'App lock disabled.');
+    }
+
+    final supported = await appLockGateway.isDeviceSupported();
+    if (!supported) {
+      return (
+        ok: false,
+        message:
+            'No biometric or device PIN security is configured on this device.',
+      );
+    }
+
+    final verified = await appLockGateway.authenticate(
+      reason: 'Confirm your identity to enable EarnWell App Lock',
+    );
+    if (!verified) {
+      return (ok: false, message: 'Verification cancelled.');
+    }
+
+    appLockEnabled = true;
+    _prefs ??= await SharedPreferences.getInstance();
+    await _prefs!.setBool(_prefAppLockKey, true);
+    notifyListeners();
+    return (ok: true, message: 'Biometric / PIN app lock enabled.');
+  }
+
+  Future<bool> authenticateAppUnlock() {
+    return appLockGateway.authenticate(
+      reason: 'Unlock EarnWell to view your budget',
+    );
+  }
+
+  Future<void> updateNotificationPreferences(
+    NotificationPreferences next,
+  ) async {
+    notificationPrefs = next;
+    notifyListeners();
+    try {
+      _prefs ??= await SharedPreferences.getInstance();
+      await _prefs!.setBool(_prefNotifBillsKey, next.billRemindersEnabled);
+      await _prefs!.setBool(_prefNotifPaydayKey, next.paydayReminderEnabled);
+      await _prefs!
+          .setBool(_prefNotifOverspendKey, next.overspendWarningEnabled);
+      await _prefs!.setBool(_prefNotifGoalsKey, next.goalReachedEnabled);
+      await _prefs!.setBool(_prefNotifDailyKey, next.dailyCheckInEnabled);
+      await _prefs!.setInt(_prefNotifDailyHourKey, next.dailyCheckInHour);
+      await _prefs!.setInt(_prefNotifDailyMinuteKey, next.dailyCheckInMinute);
+      await _prefs!.setBool(_prefNotifWeeklyKey, next.weeklySummaryEnabled);
+      await _prefs!.setInt(_prefNotifWeeklyHourKey, next.weeklySummaryHour);
+      await _prefs!.setInt(_prefNotifWeeklyMinuteKey, next.weeklySummaryMinute);
+      await notificationCoordinator.requestPermissionIfNeeded();
+      await _syncNotifications();
+    } catch (err) {
+      lastError = 'Could not update notification preferences: $err';
+      notifyListeners();
+    }
+  }
+
+  Future<void> sendTestNotification() {
+    return notificationCoordinator.sendTestAlert();
+  }
+
+  Future<void> saveKeywordRule({
+    required String keyword,
+    required ExpenseBucket bucket,
+    required String category,
+  }) async {
+    lastError = null;
+    try {
+      await repository.learnKeywordRule(
+        keyword: keyword,
+        bucket: bucket,
+        category: category,
+        nowIso: _nowTimestampIso(),
+      );
+      await _loadAllData();
+    } catch (err) {
+      lastError = 'Could not save keyword rule: $err';
+      notifyListeners();
+      rethrow;
+    }
+    notifyListeners();
+  }
+
+  Future<void> deleteKeywordRule(String ruleId) async {
+    lastError = null;
+    try {
+      await repository.softDeleteKeywordRule(
+        ruleId,
+        nowIso: _nowTimestampIso(),
+      );
+      await _loadAllData();
+    } catch (err) {
+      lastError = 'Could not delete keyword rule: $err';
+    }
+    notifyListeners();
+  }
+
+  Future<String> exportBackupJson() {
+    return backupService.exportJsonString(
+      currencyCode: currencyCode,
+      nowIso: _nowTimestampIso(),
+    );
+  }
+
+  Future<File> exportBackupToFile() {
+    return backupService.exportToDeviceFile(
+      currencyCode: currencyCode,
+      nowIso: _nowTimestampIso(),
+    );
+  }
+
+  Future<List<LocalBackupFileInfo>> listBackupFiles() {
+    return backupService.listDeviceBackups();
+  }
+
+  Future<BackupRestoreSummary> restoreBackupFromJson(String rawJson) async {
+    isLoading = true;
+    lastError = null;
+    notifyListeners();
+    try {
+      final summary = await backupService.restoreFromJsonString(rawJson);
+      await setCurrencyCode(summary.currencyCode);
+      selectedInsightsCycleId = null;
+      await _loadAllData();
+      await _syncNotifications();
+      return summary;
+    } catch (err) {
+      lastError = 'Backup restore failed: $err';
+      rethrow;
+    } finally {
+      isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _notifyGoalMilestones({
+    List<SavingsGoalGrant> paydaySavingsGrants = const <SavingsGoalGrant>[],
+    List<SavingsGoalGrant> sweepSavingsGrants = const <SavingsGoalGrant>[],
+    List<BucketListGrant> bucketGrants = const <BucketListGrant>[],
+  }) async {
+    final celebratedGoals = <String>{};
+    for (final grant in <SavingsGoalGrant>[
+      ...paydaySavingsGrants,
+      ...sweepSavingsGrants,
+    ]) {
+      if (grant.reachedTarget && celebratedGoals.add(grant.goalId)) {
+        await notificationCoordinator.sendGoalReachedAlert(
+          prefs: notificationPrefs,
+          name: grant.goalName,
+          isBucketList: false,
+        );
+      }
+    }
+    for (final grant in bucketGrants) {
+      if (grant.reachedReady) {
+        await notificationCoordinator.sendGoalReachedAlert(
+          prefs: notificationPrefs,
+          name: grant.title,
+          isBucketList: true,
+        );
+      }
+    }
+  }
+
+  Future<void> _syncNotifications() async {
+    await notificationCoordinator.syncAllScheduled(
+      prefs: notificationPrefs,
+      activeCycle: activeCycle,
+      recurringItems: recurringItems,
+      paidRecurringIdsInCycle: paidRecurringIdsInCycle,
+      currencyCode: currencyCode,
+      totalSavedCentavos: totalSavedCentavos,
+      cycleSpentCentavos: cycleSpentTotalCentavos,
+      todayYmdOverride: _hasCustomTodayProvider ? todayYmd : null,
+    );
+  }
+
   Future<void> _loadAllData() async {
     final cycle = await repository.getActiveCycle();
     activeCycle = cycle;
+    allCycles = await repository.listAllCycles();
+    expensesByCycleId = await repository.listExpensesByCycleIds(
+      allCycles.map((c) => c.id).toList(growable: false),
+    );
     recurringItems = await repository.listRecurringItems(activeOnly: false);
     savingsGoals = await repository.listSavingsGoals();
     bucketListItems = await repository.listBucketListItems();
@@ -728,7 +1032,8 @@ class EarnWellController extends ChangeNotifier {
     if (cycle != null) {
       dailySnapshot =
           await repository.getDailySpendableSnapshot(todayYmd: todayYmd);
-      cycleExpenses = await repository.listExpensesForCycle(cycle.id);
+      cycleExpenses = expensesByCycleId[cycle.id] ??
+          await repository.listExpensesForCycle(cycle.id);
       paidRecurringIdsInCycle =
           await repository.listPaidRecurringItemIdsForCycle(cycle.id);
     } else {

@@ -71,6 +71,21 @@ class BudgetRepository {
     return PaydayCycleModel.fromMap(rows.first);
   }
 
+  Future<List<PaydayCycleModel>> listAllCycles({
+    String userId = localOwnerUserId,
+    int limit = 12,
+  }) async {
+    final db = await _db.open();
+    final rows = await db.query(
+      'payday_cycles',
+      where: 'user_id = ? AND deleted_at IS NULL',
+      whereArgs: <Object?>[userId],
+      orderBy: 'start_date DESC, updated_at DESC',
+      limit: limit,
+    );
+    return rows.map(PaydayCycleModel.fromMap).toList();
+  }
+
   Future<List<RecurringItemModel>> listRecurringItems({
     String userId = localOwnerUserId,
     bool activeOnly = true,
@@ -578,6 +593,51 @@ class BudgetRepository {
         nowIso: now,
       );
     });
+  }
+
+  Future<void> softDeleteKeywordRule(
+    String ruleId, {
+    String userId = localOwnerUserId,
+    String? nowIso,
+  }) async {
+    final db = await _db.open();
+    final now = nowIso ?? TimeManila.nowManilaIso();
+    await db.update(
+      'keyword_rules',
+      <String, Object?>{
+        'deleted_at': now,
+        'updated_at': now,
+        'sync_status': 'dirty',
+      },
+      where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
+      whereArgs: <Object?>[ruleId, userId],
+    );
+  }
+
+  Future<Map<String, List<ExpenseModel>>> listExpensesByCycleIds(
+    List<String> cycleIds, {
+    String userId = localOwnerUserId,
+  }) async {
+    if (cycleIds.isEmpty) {
+      return const <String, List<ExpenseModel>>{};
+    }
+    final db = await _db.open();
+    final placeholders = List<String>.filled(cycleIds.length, '?').join(', ');
+    final rows = await db.query(
+      'expenses',
+      where:
+          'user_id = ? AND deleted_at IS NULL AND cycle_id IN ($placeholders)',
+      whereArgs: <Object?>[userId, ...cycleIds],
+      orderBy: 'spent_at DESC, updated_at DESC',
+    );
+    final result = <String, List<ExpenseModel>>{
+      for (final id in cycleIds) id: <ExpenseModel>[],
+    };
+    for (final row in rows) {
+      final exp = ExpenseModel.fromMap(row);
+      result.putIfAbsent(exp.cycleId, () => <ExpenseModel>[]).add(exp);
+    }
+    return result;
   }
 
   Future<List<ExpenseModel>> listExpensesForCycle(

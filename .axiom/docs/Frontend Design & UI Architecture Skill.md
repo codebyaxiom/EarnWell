@@ -5,7 +5,7 @@ applies_to: [web, frontend, mobile]
 when_to_read: "When creating or styling React/Flutter views, dark mode palettes, typography, or buttons"
 title: Frontend Design & UI Architecture Skill
 created: 2026-09-08
-updated: 2026-12-06
+updated: 2026-12-20
 tags:
   - frontend
   - ui-ux
@@ -69,3 +69,16 @@ tags:
 18. **Gap = small text's height:** When stacking paired text elements (such as label + value or title + subtitle), set the gap equal to the smaller text's height.
 19. **Add a CTA to empty states:** Never show a dead-end empty screen; always include a clear call-to-action button.
 20. **Bigger landing page CTAs:** Make primary landing-page hero CTAs slightly larger and bolder than feels comfortable so the primary action is unmistakable.
+
+---
+
+## 6. Proportion, Typography & Anti-Slop Verification (Design Motion & Web Guidelines)
+
+- **Contrast & Proportion (`Design Motion`):** Follow *"Same, or very different"* (size differences under `10%` look accidental). Enforce `Heading >= 1.5x body` (e.g., `24px` heading / `16px` body) and spacing *"Equal, or double"* (avoid awkward near-matches like `12px` vs `14px`).
+- **4 Typography Decisions (`Design Motion`):**
+  1. Never ship the starter template default `system-ui, sans-serif` on every product.
+  2. Pick a domain-matched typeface (e.g., `Lora` for banking, `Montserrat` for fintech, `Bricolage Grotesque` for craft/tools).
+  3. Load real webfonts in `<head>` with `display=swap` and verify `.woff2` returns `200` in DevTools Network so visitors never silently fall back to system fonts.
+  4. Stick to **1 font family and 2 weights (`400` and `700`)** across a clear size scale (`48/700`, `24/700`, `18/400`, `14/400`) instead of mixing 3+ mismatched fonts.
+- **Mobile A11y & Real-Browser Verification (`hayder.developer`):** Never disable browser zoom (`user-scalable=no` is prohibited). Keep interactive hit targets `>= 24px` (ideally `44px` on mobile touch screens). Inspect rendered pages in a real browser (Playwright / Antigravity browser) before shipping.
+- **Optional Reference Ecosystem:** Awesome `DESIGN.md` (`VoltAgent`), Vercel `web-design-guidelines`, and Microsoft Playwright MCP (adopt selectively without installing bloated skill packs).

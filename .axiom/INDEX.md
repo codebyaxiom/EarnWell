@@ -6,6 +6,7 @@
 | :--- | :--- |
 | **Project vision, DB schema, endpoints, current phase, or roadmap** | `.axiom/docs/PROJECT_SPEC.md` |
 | **Past bugs, deployment gotchas, or fixes for this stack** | `.axiom/docs/STACK_LESSONS.md` |
+| When hardening LLM prompts, AI agents, RAG pipelines, or MCP tool integrations against attacks | `.axiom/docs/AI & Agent Red-Teaming Security Toolkit.md` |
 | When building AI parsers, entity matching, financial ledgers, or adversarial test harnesses | `.axiom/docs/AI Financial Engineering & Red-Teaming Playbook.md` |
 | When starting a new project, defining specs, or structuring 5-phase implementation | `.axiom/docs/AI-Native Development Blueprint.md` |
 | When invoking /audit, /anchor, zero-trust tests, or exponential backoff retries | `.axiom/docs/Axiom Agent Prompt Triggers & Operational Protocol.md` |
@@ -19,6 +20,8 @@
 | When wiring OpenAI SDK / AI completions / vision OCR / embeddings into backend code | `.axiom/docs/OmniRoute Project Integration Matrix.md` |
 | When authoring or refactoring CLAUDE.md, GEMINI.md, .cursor/rules, or .agents/rules | `.axiom/docs/Path-Scoped Agent Rules Architecture (The Under-200-Lines Standard).md` |
 | Before launch or deployment, when building forms, privacy notices, or UI accessibility | `.axiom/docs/Pre-Launch Compliance, Privacy & Accessibility Checklist.md` |
+| Before launching to 100+ users, optimizing slow SQL/N+1 queries, caching, or running technical SEO checks | `.axiom/docs/Scale, Performance & Technical SEO Launch Playbook.md` |
+| When architecting scalable backends, choosing queues, caching, idempotency keys, circuit breakers, or distributed patterns | `.axiom/docs/System Design Quick-Reference (25 Core Concepts).md` |
 | When implementing auth, database queries, RLS, validation, or rate limiting | `.axiom/docs/The 7 Doors of AppSec - Locking Vibe-Coded Applications.md` |
 | When adding GitHub Actions CI, repository/service interfaces, or avoiding speculative bloat | `.axiom/docs/The Production Engineering Triad - CI-CD, DIP, and YAGNI.md` |
 | When implementing OTP emails, password resets, notifications, or DNS SPF/DKIM/DMARC | `.axiom/docs/Transactional Email Deliverability & DNS Authentication (SPF, DKIM, DMARC).md` |
@@ -27,7 +30,7 @@
 
 ---
 
-- **Profile:** `mobile` | **Bundled:** 18 playbooks | **Synced:** 2026-12-17 12:42
+- **Profile:** `mobile` | **Bundled:** 21 playbooks | **Synced:** 2026-12-20 19:56
 - **Refresh after adding new TikTok/Obsidian notes:**
 ```powershell
 powershell -ExecutionPolicy Bypass -File "D:\Axiom_Vault\03 Resources\init_project_anchor.ps1" -ProjectPath "D:\Projects\mobile_projects\EarnWell" -SpecName "EarnWell" -Profile mobile -RefreshDocs

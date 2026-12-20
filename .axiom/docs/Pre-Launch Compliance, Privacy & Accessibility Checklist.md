@@ -5,7 +5,7 @@ applies_to: [web, mobile]
 when_to_read: "Before launch or deployment, when building forms, privacy notices, or UI accessibility"
 title: Pre-Launch Compliance, Privacy & Accessibility Checklist
 created: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-20
 tags:
   - pre-launch
   - compliance
@@ -31,6 +31,12 @@ tags:
 - [ ] **19. License stock images:** Verify every photo, illustration, icon pack, and font asset has commercial usage clearance or valid open-source attribution.
 
 **What the AI agent checks:** Verify routes/links exist in footer and signup flows; scan `assets/` and `public/` for unattributed third-party media.
+
+### Paying-User / B2B SaaS Additions (The Faction Group LLC)
+Before onboarding your first paying or institutional customer, also confirm:
+- [ ] **Data Processing Agreement (DPA):** Defines obligations whenever processing personal data on behalf of B2B/institutional clients.
+- [ ] **Master Service Agreement (MSA):** Governs commercial terms, SLAs, support scope, and liability caps for business customers.
+- [ ] **Cyber Liability Insurance:** Purchased/underwritten policy protecting against breach costs (AI can draft legal documents for human/lawyer review, not underwrite insurance).
 
 ---
 

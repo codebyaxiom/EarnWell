@@ -12,7 +12,7 @@ tags:
   - workflow
   - productivity
   - omniroute
-updated: 2026-12-13
+updated: 2026-12-20
 ---
 
 # ⚡ Fast Execution & AI Token Conservation SOP (Standard Operating Procedure)
@@ -84,6 +84,12 @@ After any development session, verify no background watchers or hung node proces
 ```powershell
 Get-Process | Where-Object { $_.Name -match 'python|node|rtk' }
 ```
+
+### Rule 8: Curated Skill Hygiene ("Stop Installing Every Skill")
+Never install bloated 100+ skill packs indiscriminately (they bloat system prompts and slow every agent turn). Add **one vetted skill at a time** and keep a lean, curated set organized across focused domains: **Code**, **Research**, **Tokens**, **Design**, and **Writing & Video**.
+
+### Rule 9: One Home Per Fact & Index-First Routing
+Never dump an entire vault into chat (degrades accuracy and wastes quota). Enforce *"One home per fact"* so routing (`VAULT_MAP.md`, `.axiom/INDEX.md`), history (`Vault Changelog.md`), and playbooks (`03 Resources/`) never absorb each other. Query the index or graph (`graphify`, `INDEX.md`) before reading raw corpus files.
 
 ---
 

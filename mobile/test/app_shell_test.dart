@@ -82,10 +82,8 @@ void main() {
 
     await tester.tap(find.byKey(const Key('nav-insights')));
     await tester.pumpAndSettle();
-    expect(
-      find.text('Cycle comparisons, category trends & settings'),
-      findsOneWidget,
-    );
+    expect(find.byKey(const Key('insights-plan-card')), findsOneWidget);
+    expect(find.byKey(const Key('open-settings-btn')), findsOneWidget);
 
     // Center (+) Quick-Add opens live offline Quick-Add sheet cleanly.
     await tester.tap(find.byKey(const Key('nav-quick-add')));

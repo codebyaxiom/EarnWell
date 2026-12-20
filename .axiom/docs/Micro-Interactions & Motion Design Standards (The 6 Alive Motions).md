@@ -5,7 +5,7 @@ applies_to: [web, frontend, mobile]
 when_to_read: "When adding button feedback, animations, toasts, drawers, pull-to-refresh, or modals"
 title: Micro-Interactions & Motion Design Standards  -  The 6 Alive Motions
 created: 2026-11-21
-updated: 2026-11-21
+updated: 2026-12-20
 tags:
   - ui-design
   - ux-design
@@ -106,3 +106,28 @@ Premium apps (Linear, Stripe, Apple, Cash App) do not feel faster because of raw
   transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), opacity 150ms ease;
 }
 ```
+
+---
+
+## 🎬 The 20 Practical UI Animation Rules (Charles Liu)
+
+1. **Ease-out for entrances:** Decelerate elements smoothly into place.
+2. **Dropdowns at `150-250ms`:** Keep menus snappy without feeling jarring.
+3. **Stagger list rows by `30ms`:** Reveal sequential rows smoothly without dragging.
+4. **Scale to `0.97` on press:** Subtle tactile depression (`0.95-0.97`) on click/tap.
+5. **Stretch moving knobs `12%`:** Give switches/sliders elastic momentum during travel.
+6. **Stagger as details settle:** Bring secondary metadata in slightly after the primary frame.
+7. **Arcs (or smooth `ease-in-out`) for object movement:** Prefer natural curved or eased paths over rigid linear diagonals.
+8. **Pulse to confirm success:** Gentle pulse or checkmark stroke reinforces completed actions.
+9. **`ease-in-out` (`300ms`) for moves:** Avoid robotic `linear` transitions for state shifts.
+10. **Start popovers at `scale(0.95)`:** Never pop overlays abruptly from `scale(0)`.
+11. **Enter from the trigger:** Originate expansion animations from the button/anchor clicked.
+12. **Exit to the trigger:** Collapse modals/popovers back toward their source trigger.
+13. **No bounce on everyday UI:** Reserve spring overshoot for playful moments, not data/productivity controls.
+14. **Do not tween while held:** Track drag/pointer gestures 1:1 with zero artificial lag while pressed.
+15. **Make exits `20%` shorter than entrances:** Let users dismiss faster than elements appear.
+16. **Overlap old and new states:** Cross-transition states rather than leaving blank gaps between them.
+17. **Use masks for reveals and color transitions:** Clip-path/mask wipes produce cleaner shifts than blunt swaps.
+18. **Crossfade icons with subtle blur:** Soften icon swaps (`opacity` + micro-blur) for crisp continuity.
+19. **Rubber band past bounds:** Apply diminishing drag resistance beyond scroll/panel limits instead of hard stops.
+20. **Reuse the same `layoutId`:** Use shared-element layout IDs (e.g., Framer Motion / Motion) so the same element morphs seamlessly instead of duplicating.

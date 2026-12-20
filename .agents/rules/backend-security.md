@@ -18,8 +18,9 @@ paths:
 3. **Database RLS:** Ensure all Supabase/PostgreSQL tables enforce Row Level Security locked to `auth.uid() = user_id`.
 4. **Mass Assignment Defense:** Pass request bodies through strict schema validation (Zod/Joi with `stripUnknown: true`). Never pass raw `req.body` directly into database inserts or updates.
 5. **Authoritative State:** Financial balances, transactions, and academic grades must be calculated server-side from database truths.
-6. **Rate Limiting:** Protect authentication, password reset, and expensive AI routes with Fixed Window or Token Bucket limiters returning HTTP 429.
+6. **Rate Limiting:** Protect authentication, password reset, and expensive AI routes with **per-client partitioned** Fixed Window or Token Bucket limiters (`userId`/API key/IP with `rate` + `burst`, never one global bucket) returning HTTP 429.
 7. **Debug Quarantine:** Ensure all test/debug endpoints and live `.env` files are blocked in production.
+8. **Password Storage:** Hash passwords with **Argon2id** or **bcrypt** (cost `10-12`, per-user salt) and verify via constant-time compare; never use two-way encryption or raw MD5/SHA-256.
 
 ---
 

@@ -2,14 +2,17 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'core/services/app_lock_service.dart';
+import 'core/services/notification_service.dart';
 import 'core/theme/earnwell_theme.dart';
-import 'core/utils/currency_formatter.dart';
 import 'data/db/earnwell_database.dart';
 import 'data/repositories/budget_repository.dart';
 import 'features/allocate/allocate_screen.dart';
 import 'features/goals/goals_screen.dart';
+import 'features/insights/insights_screen.dart';
 import 'features/onboarding/onboarding_screen.dart';
 import 'features/quick_add/quick_add_sheet.dart';
+import 'features/settings/settings_screen.dart';
 import 'features/today/today_screen.dart';
 import 'state/earnwell_controller.dart';
 
@@ -26,15 +29,20 @@ class EarnWellApp extends StatefulWidget {
   State<EarnWellApp> createState() => _EarnWellAppState();
 }
 
-class _EarnWellAppState extends State<EarnWellApp> {
+class _EarnWellAppState extends State<EarnWellApp>
+    with WidgetsBindingObserver {
   late final EarnWellController _controller;
   late final bool _ownsController;
   EarnWellDatabase? _ownedDatabase;
   int _currentIndex = 0;
+  bool _isLocked = false;
+  bool _isAuthenticating = false;
+  bool _checkedInitialLock = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (widget.controller != null) {
       _controller = widget.controller!;
       _ownsController = false;
@@ -44,17 +52,63 @@ class _EarnWellAppState extends State<EarnWellApp> {
       _controller = EarnWellController(
         database: db,
         repository: BudgetRepository(db),
+        notificationGateway: LocalNotificationGateway(),
+        appLockGateway: LocalAuthAppLockGateway(),
       );
       _ownsController = true;
     }
 
-    if (!_controller.isInitialized) {
+    _controller.addListener(_onControllerUpdated);
+    if (_controller.isInitialized) {
+      _applyInitialLockIfNeeded();
+    } else {
       unawaited(_controller.initialize());
+    }
+  }
+
+  void _onControllerUpdated() {
+    if (_controller.isInitialized && !_checkedInitialLock) {
+      _applyInitialLockIfNeeded();
+    }
+  }
+
+  void _applyInitialLockIfNeeded() {
+    _checkedInitialLock = true;
+    if (_controller.appLockEnabled) {
+      _isLocked = true;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused &&
+        _controller.appLockEnabled &&
+        !_isAuthenticating &&
+        !_isLocked &&
+        mounted) {
+      setState(() => _isLocked = true);
+    }
+  }
+
+  Future<void> _unlockApp() async {
+    if (_isAuthenticating) return;
+    setState(() => _isAuthenticating = true);
+    try {
+      final ok = await _controller.authenticateAppUnlock();
+      if (ok && mounted) {
+        setState(() => _isLocked = false);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isAuthenticating = false);
+      }
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _controller.removeListener(_onControllerUpdated);
     if (_ownsController) {
       _controller.dispose();
       unawaited(_ownedDatabase?.close());
@@ -73,9 +127,63 @@ class _EarnWellAppState extends State<EarnWellApp> {
           themeMode: _controller.themeMode,
           theme: EarnWellTheme.light(),
           darkTheme: EarnWellTheme.dark(),
+          builder: (context, child) {
+            return Stack(
+              children: <Widget>[
+                if (child != null) child,
+                if (_controller.isInitialized &&
+                    _controller.appLockEnabled &&
+                    _isLocked)
+                  Positioned.fill(child: _buildLockScreen()),
+              ],
+            );
+          },
           home: _buildRootContent(),
         );
       },
+    );
+  }
+
+  Widget _buildLockScreen() {
+    return Scaffold(
+      key: const Key('app-lock-screen'),
+      body: SafeArea(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                const Icon(
+                  Icons.lock_outline_rounded,
+                  size: 48,
+                  color: EarnWellColors.emerald,
+                ),
+                const SizedBox(height: 16),
+                const Text(
+                  'EarnWell is locked',
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Authenticate to view your offline budget.',
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 20),
+                FilledButton.icon(
+                  key: const Key('app-lock-unlock-btn'),
+                  onPressed: _isAuthenticating ? null : _unlockApp,
+                  icon: const Icon(Icons.fingerprint_rounded),
+                  label: const Text('Unlock'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -119,9 +227,7 @@ class _EarnWellAppState extends State<EarnWellApp> {
     return Builder(
       builder: (homeContext) {
         final theme = Theme.of(homeContext);
-        final currency = _controller.currencyCode;
         final hide = _controller.hideAmounts;
-        final cycle = _controller.activeCycle;
 
         return Scaffold(
           appBar: AppBar(
@@ -152,6 +258,18 @@ class _EarnWellAppState extends State<EarnWellApp> {
                       : Icons.dark_mode_outlined,
                 ),
               ),
+              IconButton(
+                key: const Key('open-settings-btn'),
+                tooltip: 'Settings',
+                onPressed: () {
+                  Navigator.of(homeContext).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => SettingsScreen(controller: _controller),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.settings_outlined),
+              ),
             ],
           ),
           body: IndexedStack(
@@ -171,17 +289,9 @@ class _EarnWellAppState extends State<EarnWellApp> {
                 key: const Key('view-goals'),
                 controller: _controller,
               ),
-              _PillarPlaceholderView(
+              InsightsScreen(
                 key: const Key('view-insights'),
-                icon: Icons.insights_rounded,
-                title: 'Insights',
-                subtitle: 'Cycle comparisons, category trends & settings',
-                previewLabel: 'Cycle savings allocation',
-                previewValue: CurrencyFormatter.formatCentavos(
-                  cycle?.savingsBudgetCentavos ?? 0,
-                  currencyCode: currency,
-                  hideAmounts: hide,
-                ),
+                controller: _controller,
               ),
             ],
           ),
@@ -309,83 +419,6 @@ class _BottomNavItem extends StatelessWidget {
                 color: selected
                     ? theme.colorScheme.onSurface
                     : theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _PillarPlaceholderView extends StatelessWidget {
-  const _PillarPlaceholderView({
-    super.key,
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.previewLabel,
-    required this.previewValue,
-  });
-
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final String previewLabel;
-  final String previewValue;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Row(
-              children: <Widget>[
-                Icon(icon, color: theme.colorScheme.primary, size: 26),
-                const SizedBox(width: 10),
-                Text(
-                  title,
-                  style: theme.textTheme.headlineSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              subtitle,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 20),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: <Widget>[
-                    Text(
-                      previewLabel,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    Text(
-                      previewValue,
-                      style: EarnWellTheme.tabularStyle(
-                        theme.textTheme.titleMedium!.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: theme.colorScheme.primary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
               ),
             ),
           ],

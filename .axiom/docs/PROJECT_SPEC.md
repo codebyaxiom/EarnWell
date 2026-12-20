@@ -18,7 +18,7 @@ tags:
 
 # EarnWell: Living Specification & Architectural Blueprint
 
-> **Status:** Phase 3 Turn 2+ Complete (Smart Monthly Window + Flexible Loans, Schema v2) - Ready for Phase 3 Turn 3 (`Insights`, Settings & Notifications)  
+> **Status:** Phase 3 Complete (Usable Offline Android APK) - Ready for Phase 4 (`Cloud Backend & Sync API`)  
 > **Author:** Jerald (`codebyaxiom`)  
 > **Workspace:** `D:\Projects\mobile_projects\EarnWell`  
 > **Android Package ID:** `com.axiom.earnwell`  
@@ -173,9 +173,9 @@ erDiagram
 ### Current Checkpoint
 | Field | Value |
 | :--- | :--- |
-| **Current Phase** | Phase 3 (Turn 3) - `Insights`, Settings, 6 Local Notifications, Biometric/PIN & JSON Backup (Next) |
-| **Last Completed** | Smart Monthly Due-Date Window + Flexible/Family Loans (`flexible_loan`, SQLite v1->v2 migration, 4-Way Leftover Engine, `ExtraIncomeMode.flexibleLoan`, `+ Pay chunk`, Debt-Freed Snowball nudge) implemented atop Phase 3 Turn 2; `flutter analyze` (0 issues), 41/41 Flutter tests passing (`EmDashesAcrossDartFiles=0`). |
-| **Test Pass Rate** | 41 / 41 Flutter Tests (`core_utils` 6, `database_schema` 4, `app_shell` 1, `savings_and_bucket` 6, `payday_and_daily_spendable` 10, `quick_entry_parser` 3, `budget_repository` 2, `phase3_turn1_ui` 4, `phase3_turn2_ui` 5) \| 0 Analyze Issues \| 100% Vault Audit |
+| **Current Phase** | Phase 4 - Cloud Backend & Sync API (Next) |
+| **Last Completed** | Phase 3 Complete: live `Insights` tab (actual vs. plan bars, top categories, cycle history, savings/debt pulse), `Settings` screen (currency, theme, privacy mask, Biometric/PIN App Lock via `local_auth` as a navigator-wide overlay, all 6 local notifications with `AndroidScheduleMode.inexactAllowWhileIdle`, XOS battery health check, Quick-Add keyword rules manager, local JSON backup/restore across 9 tables), `Today` Deficit Guard clarity banner, `flutter analyze` (0 issues), and 46/46 Flutter tests passing (`EmDashesAcrossDartFiles=0`). |
+| **Test Pass Rate** | 46 / 46 Flutter Tests (`core_utils` 6, `database_schema` 4, `app_shell` 1, `savings_and_bucket` 6, `payday_and_daily_spendable` 10, `quick_entry_parser` 3, `budget_repository` 2, `phase3_turn1_ui` 5, `phase3_turn2_ui` 5, `phase3_turn3` 4) \| 0 Analyze Issues \| 100% Vault Audit |
 | **Active Ports** | Backend Dev: `3011` \| Isolated Test: `3111` |
 | **Blockers** | None |
 
@@ -183,7 +183,7 @@ erDiagram
 - [x] **Phase 0 (Planning & Reality Check):** `implementation_plan.md` v1.1 locked, Living Spec (`EarnWell.md`) created, `Projects Index.md` updated, and `.axiom/docs/PROJECT_SPEC.md` refreshed.
 - [x] **Phase 1 (Foundation & Scaffold):** `git init` (`main`), `.gitignore`, `mobile/` Flutter scaffold (`com.axiom.earnwell`), `kotlin.incremental=false`, Dark Mode tokens (`#09090b`), `sqflite` v1 schema, and `.github/workflows/ci.yml`. *(Verified: 0 analyze issues, 8/8 Flutter tests)*
 - [x] **Phase 2 (Pure Dart Financial Engine):** Centavo Payday Allocator, Payslip vs. Manual Bills/Loans, Deficit Guard, 3-Way Leftover Engine, Start-of-Day Daily Spendable, Savings Auto-Rebalancer (`Unassigned Savings` fallback), Bucket List Priority Waterfall, Offline Quick Entry Parser (`keyword_rules`), offline ACID `BudgetRepository`, and 100% passing unit + SQLite integration tests (`databaseFactoryFfiNoIsolate`). *(Verified: 0 analyze issues, 25/25 total Flutter tests)*
-- [ ] **Phase 3 (4-Pillar UI & Usable Offline APK):** Fast Onboarding, 4 bottom tabs (`Today`, `Allocate`, `Goals`, `Insights`), Center `(+)` sheet, `Hide Amounts`, Biometric/PIN lock, all 6 local notifications (`inexactAllowWhileIdle`), XOS battery check, Local JSON Backup/Restore, and live USB `adb` verification on Infinix GT 20 Pro.
+- [x] **Phase 3 (4-Pillar UI & Usable Offline APK):** Fast Onboarding, 4 bottom tabs (`Today`, `Allocate`, `Goals`, `Insights`), Center `(+)` sheet, `Hide Amounts`, Biometric/PIN lock (`Stack` overlay over full Navigator), all 6 local notifications (`inexactAllowWhileIdle`), XOS battery check, Local JSON Backup/Restore, Smart Monthly Window + Flexible Family Loans (SQLite v2), and live USB `adb` verification on Infinix GT 20 Pro. *(Verified: 0 analyze issues, 46/46 Flutter tests)*
 - [ ] **Phase 4 (Cloud Backend & Sync API):** `backend/` Express API with DIP `sqliteAdapter` (`3011`/`3111`) and `postgresAdapter`, Auth + `INVITE_CODE`, topological `POST /api/sync`, `/api/system/health`, `/api/telemetry/report`, and 100% E2E pass rate on port `3111`.
 - [ ] **Phase 5 (Mobile-to-Cloud Sync Wiring):** `flutter_secure_storage`, Settings Login/Register, first-login `local_owner -> user_id` claim transaction, exponential backoff sync runner, and client telemetry reporting.
 - [ ] **Phase 6 (Audit, Deploy & Signed Release):** 10-gate `/audit`, Supabase + Vercel Hobby deploy (`vercel.json` routing), off-Git Release Keystore + CI green signed APK live on Infinix GT 20 Pro, and Obsidian Phase 5 sync.
