@@ -224,4 +224,48 @@ void main() {
     );
     expect(find.text('Jollibee'), findsOneWidget);
   });
+
+  testWidgets('TodayScreen displays Deficit Guard banner and Net pay vs Bills in See the math',
+      (WidgetTester tester) async {
+    await controller.completeFastOnboarding(
+      currencyCode: 'PHP',
+      cadence: PayCadence.monthly,
+      cycleLabel: 'Cycle 2026-12-17',
+      startDate: '2026-12-17',
+      nextPaydayDate: '2027-01-16',
+      netIncomeCentavos: 500000, // PHP 5,000 net pay
+      bills: const <OnboardingBillDraft>[
+        OnboardingBillDraft(
+          name: 'Rent',
+          amountCentavos: 400000,
+        ),
+        OnboardingBillDraft(
+          name: 'Internet',
+          amountCentavos: 250000,
+          itemType: RecurringItemType.manualLoan,
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(EarnWellApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('today-deficit-banner')), findsOneWidget);
+    expect(find.text('Bills exceed net pay by ₱1,500.00'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('today-see-math-toggle')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Net pay'), findsOneWidget);
+    expect(find.text('₱5,000.00'), findsOneWidget);
+    expect(find.text('Bills set aside'), findsOneWidget);
+    expect(find.text('₱6,500.00'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('Monthly loan'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Monthly loan'), findsOneWidget);
+  });
 }

@@ -71,9 +71,14 @@ class _TodayScreenState extends State<TodayScreen> {
         ? (snapshot.remainingTodayCentavos / snapshot.dailyLimitCentavos)
             .clamp(0.0, 1.0)
         : 0.0;
+    final hasDeficitLock = cycle.needsBudgetCentavos == 0 &&
+        cycle.billsReservedCentavos >= cycle.netIncomeCentavos &&
+        cycle.netIncomeCentavos > 0;
     final ringColor = snapshot.isOverspentToday
         ? EarnWellColors.rose
-        : (ratio < 0.2 ? EarnWellColors.amber : EarnWellColors.emerald);
+        : (hasDeficitLock || ratio < 0.2
+            ? EarnWellColors.amber
+            : EarnWellColors.emerald);
 
     final todayExpenses = controller.todayExpenses;
     final totalSpentTodayCentavos = todayExpenses.fold<int>(
@@ -251,6 +256,24 @@ class _TodayScreenState extends State<TodayScreen> {
                     child: Column(
                       children: <Widget>[
                         _MathRow(
+                          label: 'Net pay',
+                          value: CurrencyFormatter.formatCentavos(
+                            cycle.netIncomeCentavos,
+                            currencyCode: currency,
+                            hideAmounts: hide,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        _MathRow(
+                          label: 'Bills set aside',
+                          value: CurrencyFormatter.formatCentavos(
+                            cycle.billsReservedCentavos,
+                            currencyCode: currency,
+                            hideAmounts: hide,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        _MathRow(
                           label: 'Needs budget',
                           value: CurrencyFormatter.formatCentavos(
                             snapshot.needsBudgetCentavos,
@@ -312,6 +335,54 @@ class _TodayScreenState extends State<TodayScreen> {
             ),
           ),
         ),
+        if (hasDeficitLock) ...<Widget>[
+          const SizedBox(height: 12),
+          Material(
+            key: const Key('today-deficit-banner'),
+            color: EarnWellColors.amber.withAlpha(24),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(color: EarnWellColors.amber.withAlpha(110)),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const Icon(
+                    Icons.info_outline_rounded,
+                    color: EarnWellColors.amber,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          cycle.billsReservedCentavos > cycle.netIncomeCentavos
+                              ? 'Bills exceed net pay by ${CurrencyFormatter.formatCentavos(cycle.billsReservedCentavos - cycle.netIncomeCentavos, currencyCode: currency, hideAmounts: hide)}'
+                              : 'Bills use 100% of net pay',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: EarnWellColors.amber,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Deficit Guard set daily spending to ${CurrencyFormatter.formatCentavos(0, currencyCode: currency, hideAmounts: hide)}. Open Allocate to defer a bill, move an informal loan to Family / flexible loan, or re-run your payday split.',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
         const SizedBox(height: 12),
         Card(
           key: const Key('today-fun-money-card'),
@@ -394,7 +465,7 @@ class _TodayScreenState extends State<TodayScreen> {
                                   ? 'Due day ${item.dueDay}'
                                   : (item.itemType ==
                                           RecurringItemType.manualLoan
-                                      ? 'Manual loan'
+                                      ? 'Monthly loan'
                                       : 'Manual bill'),
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: theme.colorScheme.onSurfaceVariant,
