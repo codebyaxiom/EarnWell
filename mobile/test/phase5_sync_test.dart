@@ -206,7 +206,10 @@ void main() {
       final mockClient = MockClient((request) async {
         if (request.url.path == '/api/auth/login') {
           return http.Response(
-            jsonEncode(<String, Object?>{'error': 'Invalid email or password.'}),
+            jsonEncode(<String, Object?>{
+              'error': 'UNAUTHORIZED',
+              'message': 'Invalid email or password.',
+            }),
             401,
             headers: <String, String>{'content-type': 'application/json'},
           );
@@ -260,10 +263,17 @@ void main() {
         },
       );
 
-      // Failed login (includeAuth == false) must NOT trigger session revocation.
+      // Failed login (includeAuth == false) must NOT trigger session revocation
+      // and must surface human-readable `message` instead of raw error code.
       await expectLater(
         () => apiClient.login(email: 'user@test.com', password: 'wrong'),
-        throwsA(isA<ApiException>()),
+        throwsA(
+          isA<ApiException>().having(
+            (e) => e.message,
+            'message',
+            'Invalid email or password.',
+          ),
+        ),
       );
       expect(revokedCount, 0);
 

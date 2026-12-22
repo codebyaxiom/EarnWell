@@ -356,8 +356,8 @@ class EarnWellApiClient {
       return parsed;
     }
 
-    final serverMessage = (parsed['error'] as String?) ??
-        (parsed['message'] as String?) ??
+    final serverMessage = (parsed['message'] as String?) ??
+        (parsed['error'] as String?) ??
         'Request failed with status ${response.statusCode}.';
 
     if (response.statusCode == 401 && includeAuth) {

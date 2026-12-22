@@ -11,6 +11,30 @@ const {
   ConflictError,
   ForbiddenError,
 } = require('../utils/errors');
+const { nowManilaIso } = require('../utils/timeManila');
+
+/**
+ * Normalizes a PostgreSQL row for 1:1 parity with SQLite/Dart JSON contracts:
+ * - Converts TIMESTAMPTZ `Date` objects to explicit `+08:00` Manila ISO strings
+ *   so midnight expenses never drift across UTC calendar dates.
+ * - Converts `BIGINT` `*_centavos` string values back to JSON integers.
+ */
+function normalizePgRow(row) {
+  if (!row || typeof row !== 'object') {
+    return row;
+  }
+  const normalized = {};
+  for (const [key, val] of Object.entries(row)) {
+    if (val instanceof Date) {
+      normalized[key] = nowManilaIso(val);
+    } else if (key.endsWith('_centavos') && typeof val === 'string') {
+      normalized[key] = Number(val);
+    } else {
+      normalized[key] = val;
+    }
+  }
+  return normalized;
+}
 
 /**
  * Production PostgreSQL adapter for Supabase (Supavisor transaction pooler port 6543).
@@ -56,14 +80,23 @@ class PostgresAdapter {
     let dbWriteMs = 0;
     try {
       const t1 = performance.now();
+      await client.query('BEGIN');
       await client.query(
-        'CREATE TEMP TABLE IF NOT EXISTS _health_probe (id INTEGER PRIMARY KEY, ts BIGINT);',
+        'CREATE TEMP TABLE _health_probe (id INTEGER PRIMARY KEY, ts BIGINT) ON COMMIT DROP;',
       );
       await client.query(
         'INSERT INTO _health_probe (id, ts) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET ts = EXCLUDED.ts;',
         [Date.now()],
       );
+      await client.query('COMMIT');
       dbWriteMs = Number((performance.now() - t1).toFixed(2));
+    } catch (err) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        // Ignore rollback errors if transaction was already aborted.
+      }
+      throw err;
     } finally {
       client.release();
     }
@@ -76,7 +109,7 @@ class PostgresAdapter {
       'SELECT id, email, display_name, password_hash, token_version, currency_code, created_at, updated_at FROM users WHERE email = $1 LIMIT 1',
       [email.toLowerCase()],
     );
-    return rows[0] || null;
+    return rows[0] ? normalizePgRow(rows[0]) : null;
   }
 
   async findUserById(id) {
@@ -84,7 +117,7 @@ class PostgresAdapter {
       'SELECT id, email, display_name, token_version, currency_code, created_at, updated_at FROM users WHERE id = $1 LIMIT 1',
       [id],
     );
-    return rows[0] || null;
+    return rows[0] ? normalizePgRow(rows[0]) : null;
   }
 
   async createUser({
@@ -111,7 +144,7 @@ class PostgresAdapter {
           nowIso,
         ],
       );
-      return rows[0];
+      return normalizePgRow(rows[0]);
     } catch (err) {
       if (err.code === '23505') {
         throw new ConflictError('An account with that email already exists.');
@@ -178,13 +211,13 @@ class PostgresAdapter {
             `SELECT ${cols} FROM ${table} WHERE user_id = $1 AND server_updated_at >= $2 ORDER BY server_updated_at ASC`,
             [userId, since],
           );
-          deltas[table] = rows;
+          deltas[table] = rows.map(normalizePgRow);
         } else {
           const { rows } = await client.query(
             `SELECT ${cols} FROM ${table} WHERE user_id = $1 ORDER BY server_updated_at ASC`,
             [userId],
           );
-          deltas[table] = rows;
+          deltas[table] = rows.map(normalizePgRow);
         }
       }
 
@@ -310,4 +343,4 @@ class PostgresAdapter {
   }
 }
 
-module.exports = { PostgresAdapter };
+module.exports = { PostgresAdapter, normalizePgRow };

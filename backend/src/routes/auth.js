@@ -32,10 +32,10 @@ function serializeUser(user) {
   };
 }
 
-function createAuthRouter({ config, repo, authLimiter, requireAuth }) {
+function createAuthRouter({ config, repo, authLimiter, apiLimiter, requireAuth }) {
   const router = express.Router();
 
-  router.get('/config', (_req, res) => {
+  router.get('/config', apiLimiter, (_req, res) => {
     return res.status(200).json({
       invite_code_required: Boolean(config.inviteCode),
       timezone: 'Asia/Manila',
@@ -112,7 +112,7 @@ function createAuthRouter({ config, repo, authLimiter, requireAuth }) {
     },
   );
 
-  router.get('/me', requireAuth, (req, res) => {
+  router.get('/me', apiLimiter, requireAuth, (req, res) => {
     return res.status(200).json({ user: serializeUser(req.user) });
   });
 

@@ -43,6 +43,7 @@ function createApp({ config, repo }) {
       config,
       repo,
       authLimiter: limiters.authLimiter,
+      apiLimiter: limiters.apiLimiter,
       requireAuth,
     }),
   );

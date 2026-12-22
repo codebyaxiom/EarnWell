@@ -517,4 +517,20 @@ describe('EarnWell Phase 4 Backend E2E & 7 Doors Security (port 3111)', () => {
     });
     assert.equal(otherClient.status, 200);
   });
+
+  it('normalizePgRow converts BIGINT centavo strings to numbers and UTC Dates to +08:00 Manila ISO', () => {
+    const { normalizePgRow } = require('../src/db/postgresAdapter');
+    const row = normalizePgRow({
+      id: 'exp-1',
+      amount_centavos: '2000000',
+      target_centavos: null,
+      spent_at: new Date('2026-12-22T16:30:00.000Z'),
+      note: 'Midnight snack',
+    });
+
+    assert.strictEqual(row.amount_centavos, 2000000);
+    assert.strictEqual(row.target_centavos, null);
+    assert.strictEqual(row.spent_at, '2026-12-23T00:30:00.000+08:00');
+    assert.strictEqual(row.note, 'Midnight snack');
+  });
 });
