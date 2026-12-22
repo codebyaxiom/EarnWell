@@ -8,6 +8,8 @@ const envSchema = z.object({
   DB_DRIVER: z.enum(['sqlite', 'postgres']).optional(),
   SQLITE_PATH: z.string().optional(),
   DATABASE_URL: z.string().optional().default(''),
+  POSTGRES_PRISMA_URL: z.string().optional().default(''),
+  POSTGRES_URL: z.string().optional().default(''),
   JWT_SECRET: z.string().optional().default(''),
   TOKEN_VERSION: z.coerce.number().int().min(1).default(1),
   INVITE_CODE: z.string().optional().default(''),
@@ -26,8 +28,13 @@ function loadEnv(overrides = {}) {
   const merged = { ...process.env, ...overrides };
   const parsed = envSchema.parse(merged);
 
+  const databaseUrl =
+    parsed.DATABASE_URL.trim() ||
+    parsed.POSTGRES_PRISMA_URL.trim() ||
+    parsed.POSTGRES_URL.trim();
+
   const dbDriver =
-    parsed.DB_DRIVER || (parsed.DATABASE_URL ? 'postgres' : 'sqlite');
+    parsed.DB_DRIVER || (databaseUrl ? 'postgres' : 'sqlite');
 
   const jwtSecret = parsed.JWT_SECRET.trim() ||
     (parsed.NODE_ENV === 'production' ? '' : DEV_FALLBACK_JWT_SECRET);
@@ -38,8 +45,10 @@ function loadEnv(overrides = {}) {
     );
   }
 
-  if (dbDriver === 'postgres' && !parsed.DATABASE_URL.trim()) {
-    throw new Error('DATABASE_URL is required when DB_DRIVER=postgres.');
+  if (dbDriver === 'postgres' && !databaseUrl) {
+    throw new Error(
+      'DATABASE_URL (or POSTGRES_PRISMA_URL / POSTGRES_URL) is required when DB_DRIVER=postgres.',
+    );
   }
 
   const sqlitePath = parsed.SQLITE_PATH
@@ -62,7 +71,7 @@ function loadEnv(overrides = {}) {
     tz: parsed.TZ || 'Asia/Manila',
     dbDriver,
     sqlitePath,
-    databaseUrl: parsed.DATABASE_URL.trim(),
+    databaseUrl,
     jwtSecret,
     tokenVersion: parsed.TOKEN_VERSION,
     inviteCode: parsed.INVITE_CODE.trim(),
