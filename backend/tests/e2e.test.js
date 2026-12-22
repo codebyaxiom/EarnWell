@@ -519,7 +519,10 @@ describe('EarnWell Phase 4 Backend E2E & 7 Doors Security (port 3111)', () => {
   });
 
   it('normalizePgRow converts BIGINT centavo strings to numbers and UTC Dates to +08:00 Manila ISO', () => {
-    const { normalizePgRow } = require('../src/db/postgresAdapter');
+    const {
+      normalizePgRow,
+      sanitizePgConnectionString,
+    } = require('../src/db/postgresAdapter');
     const row = normalizePgRow({
       id: 'exp-1',
       amount_centavos: '2000000',
@@ -532,5 +535,12 @@ describe('EarnWell Phase 4 Backend E2E & 7 Doors Security (port 3111)', () => {
     assert.strictEqual(row.target_centavos, null);
     assert.strictEqual(row.spent_at, '2026-12-23T00:30:00.000+08:00');
     assert.strictEqual(row.note, 'Midnight snack');
+
+    const cleaned = sanitizePgConnectionString(
+      'postgres://user:pass@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres?sslmode=require&pgbouncer=true',
+    );
+    assert.strictEqual(cleaned.requiresSsl, true);
+    assert.strictEqual(cleaned.connectionString.includes('sslmode='), false);
+    assert.strictEqual(cleaned.connectionString.includes('pgbouncer=true'), true);
   });
 });

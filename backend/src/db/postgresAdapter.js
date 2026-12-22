@@ -37,6 +37,27 @@ function normalizePgRow(row) {
 }
 
 /**
+ * Strips `sslmode` / `uselibpqcompat` query parameters so node-postgres honors
+ * the explicit `ssl: { rejectUnauthorized: false }` option required by
+ * Supabase Supavisor transaction pooler certificates on Vercel.
+ */
+function sanitizePgConnectionString(rawUrl) {
+  const requiresSsl =
+    rawUrl.includes('supabase.co') ||
+    rawUrl.includes('supabase.com') ||
+    rawUrl.includes('sslmode=require') ||
+    rawUrl.includes('sslmode=verify');
+  try {
+    const parsed = new URL(rawUrl);
+    parsed.searchParams.delete('sslmode');
+    parsed.searchParams.delete('uselibpqcompat');
+    return { connectionString: parsed.toString(), requiresSsl };
+  } catch {
+    return { connectionString: rawUrl, requiresSsl };
+  }
+}
+
+/**
  * Production PostgreSQL adapter for Supabase (Supavisor transaction pooler port 6543).
  * Uses `max: 5` pool connections to stay serverless-safe on Vercel Hobby.
  */
@@ -50,17 +71,16 @@ class PostgresAdapter {
     if (this.pool) {
       return;
     }
-    const isRemote =
-      this.databaseUrl.includes('supabase.co') ||
-      this.databaseUrl.includes('supabase.com') ||
-      this.databaseUrl.includes('sslmode=require');
+    const { connectionString, requiresSsl } = sanitizePgConnectionString(
+      this.databaseUrl,
+    );
 
     this.pool = new Pool({
-      connectionString: this.databaseUrl,
+      connectionString,
       max: 5,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 10000,
-      ssl: isRemote ? { rejectUnauthorized: false } : undefined,
+      ssl: requiresSsl ? { rejectUnauthorized: false } : undefined,
     });
   }
 
@@ -343,4 +363,4 @@ class PostgresAdapter {
   }
 }
 
-module.exports = { PostgresAdapter, normalizePgRow };
+module.exports = { PostgresAdapter, normalizePgRow, sanitizePgConnectionString };

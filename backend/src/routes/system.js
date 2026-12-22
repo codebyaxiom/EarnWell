@@ -19,7 +19,9 @@ function createSystemRouter({ repo }) {
         },
         timestamp_manila: nowManilaIso(),
       });
-    } catch {
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error('[EarnWell Health Error]', err && err.code, err && err.message);
       return res.status(503).json({
         status: 'unhealthy',
         timestamp_manila: nowManilaIso(),
