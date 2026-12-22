@@ -81,7 +81,7 @@ class EarnWellController extends ChangeNotifier {
 
   static const String _defaultApiBaseUrl = String.fromEnvironment(
     'EARNWELL_API_URL',
-    defaultValue: 'http://127.0.0.1:3011',
+    defaultValue: 'https://earnwell-nu.vercel.app',
   );
   static const String _secureJwtKey = 'earnwell_jwt_token';
   static const String _prefApiBaseUrlKey = 'earnwell_api_base_url';

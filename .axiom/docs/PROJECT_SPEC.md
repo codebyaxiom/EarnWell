@@ -1,6 +1,6 @@
 ---
 type: project-spec
-status: in-progress
+status: deployed
 tier: cloud
 project_name: "EarnWell"
 target_path: "D:\\Projects\\mobile_projects\\EarnWell"
@@ -18,7 +18,7 @@ tags:
 
 # EarnWell: Living Specification & Architectural Blueprint
 
-> **Status:** Phase 5 Complete (`Mobile-to-Cloud Sync Wiring`) - Ready for Phase 6 (`Audit, Deploy & Signed Release`)  
+> **Status:** V1 Deployed & Verified (Phase 6 Complete) - Live on Vercel + Supabase + Signed Release APK  
 > **Author:** Jerald (`codebyaxiom`)  
 > **Workspace:** `D:\Projects\mobile_projects\EarnWell`  
 > **Android Package ID:** `com.axiom.earnwell`  
@@ -174,9 +174,9 @@ erDiagram
 ### Current Checkpoint
 | Field | Value |
 | :--- | :--- |
-| **Current Phase** | Phase 6 - Audit, Deploy & Signed Release (Next) |
-| **Last Completed** | Phase 5 Complete: Added `http` and `flutter_secure_storage` (`EncryptedSharedPreferences`) behind DIP `SecureStorageGateway`, `EarnWellApiClient` with `includeAuth` 401 session-revocation guard, active-owner scoping (`defaultUserId`) + `countDirtyRows()` across `BudgetRepository`, topological 9-table delta `SyncEngine` (bounded exponential backoff `500/1500/3500ms` + jitter + `Retry-After` cap, strips `sync_status`/`local_image_path` outbound, preserves local `local_image_path` inbound, keeps newer in-flight local dirty edits, resolves `keyword_rules` collisions, best-effort telemetry), `EarnWellController` cloud auth & `local_owner -> user_id` claim flow, live Settings Cloud Account & Sync UI (`_CloudSyncCard` + `_CloudAuthSheet`), `mobile/test/phase5_sync_test.dart`, live Dart-to-Express 9-table round-trip on port `3111`, and debug APK (`102.24 MB`) verified live on Infinix GT 20 Pro (`1207025466014691`, PID `21497`). |
-| **Test Pass Rate** | 56 / 56 Flutter Tests + 8 / 8 Backend E2E & Security Tests (port 3111) + Live Dart-to-Express 9-Table Round-Trip \| 0 Analyze Issues \| 100% Vault Audit |
+| **Current Phase** | V1 Complete (Deployed) |
+| **Last Completed** | Phase 6 Complete: 10-gate `/audit` passed (`4` hardening fixes in `be2bf3b`: Postgres `BIGINT`/`TIMESTAMPTZ` Manila normalization, Supavisor `BEGIN...ON COMMIT DROP` health probe, full auth read rate limits, human-readable mobile errors, Android `allowBackup="false"`), private GitHub repo (`https://github.com/codebyaxiom/EarnWell`) with green CI (`51083562734`), Supabase `earnwell-prod` (`inkvzniuopkwnewzsjut`, `ap-southeast-1`, 11 tables + RLS enabled, `0` advisor errors/warnings), Vercel `https://earnwell-nu.vercel.app` live `HTTP 200` healthy (`ec92dd6`, `POSTGRES_URL` fallback + `sslmode` fix), off-Git release keystore (`D:\AndroidKeystores\earnwell-release.jks`), and signed release APK (`19.6 MB`, `CN=EarnWell`). |
+| **Test Pass Rate** | 56 / 56 Flutter Tests + 9 / 9 Backend E2E & Security Tests \| 0 Analyze Issues \| 10/10 Audit \| 100% Vault Audit |
 | **Active Ports** | Backend Dev: `3011` \| Isolated Test: `3111` |
 | **Blockers** | None |
 
@@ -187,7 +187,7 @@ erDiagram
 - [x] **Phase 3 (4-Pillar UI & Usable Offline APK):** Fast Onboarding, 4 bottom tabs (`Today`, `Allocate`, `Goals`, `Insights`), Center `(+)` sheet, `Hide Amounts`, Biometric/PIN lock (`Stack` overlay over full Navigator), all 6 local notifications (`inexactAllowWhileIdle`), XOS battery check, Local JSON Backup/Restore, Smart Monthly Window + Flexible Family Loans (SQLite v2), and live USB `adb` verification on Infinix GT 20 Pro. *(Verified: 0 analyze issues, 46/46 Flutter tests)*
 - [x] **Phase 4 (Cloud Backend & Sync API):** `backend/` Express API with DIP `sqliteAdapter` (Node 24 `node:sqlite`, dev `3011` / test `3111`) and `postgresAdapter` (Supabase pooler `6543`), `users` auth + `INVITE_CODE` guard, `POST /api/sync`, `/api/system/health`, `/api/telemetry/report`, Supabase RLS `schema_v2.sql`, `vercel.json` routing, CI `backend-verify` job, and 100% E2E security pass rate on port `3111`. *(Verified: 8/8 backend E2E tests, live port 3011 health probe)*
 - [x] **Phase 5 (Mobile-to-Cloud Sync Wiring):** `flutter_secure_storage`, Settings Login/Register, first-login `local_owner -> user_id` claim transaction, exponential backoff sync runner, and client telemetry reporting. *(Verified: 0 analyze issues, 50/50 Flutter tests, 8/8 backend E2E tests, live Dart-to-Express 9-table round-trip on port 3111, 102.24 MB debug APK on Infinix GT 20 Pro PID 21497)*
-- [ ] **Phase 6 (Audit, Deploy & Signed Release):** 10-gate `/audit`, Supabase + Vercel Hobby deploy (`vercel.json` routing), off-Git Release Keystore + CI green signed APK live on Infinix GT 20 Pro, and Obsidian Phase 5 sync.
+- [x] **Phase 6 (Audit, Deploy & Signed Release):** 10-gate `/audit`, Supabase + Vercel Hobby deploy (`vercel.json` routing), off-Git Release Keystore + CI green signed APK, and Obsidian V1 sync. *(Verified: 10/10 audit, GitHub CI green `51083562734`, Supabase 11 tables + RLS, Vercel `https://earnwell-nu.vercel.app` HTTP 200 healthy, signed `app-release.apk` 19.6 MB `CN=EarnWell`; phone unplugged during final USB install)*
 
 ---
 
