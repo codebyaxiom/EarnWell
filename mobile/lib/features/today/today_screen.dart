@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/earnwell_theme.dart';
 import '../../core/utils/currency_formatter.dart';
+import '../../domain/engine/balance_reconciler.dart';
 import '../../domain/models/budget_models.dart';
 import '../../state/earnwell_controller.dart';
+import 'reconcile_balance_sheet.dart';
 
 /// Live Tab 1 (Today): Daily Spendable ring, math breakdown, Fun Money,
 /// Due-Soon Bills, and Today's Expenses with Undo support.
@@ -213,31 +215,51 @@ class _TodayScreenState extends State<TodayScreen> {
                 ),
                 const SizedBox(height: 14),
                 const Divider(height: 1),
-                InkWell(
-                  key: const Key('today-see-math-toggle'),
-                  borderRadius: BorderRadius.circular(10),
-                  onTap: () => setState(() => _showMath = !_showMath),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: <Widget>[
-                        Text(
-                          'See the math',
-                          style: theme.textTheme.labelLarge?.copyWith(
-                            color: theme.colorScheme.primary,
-                            fontWeight: FontWeight.w600,
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: InkWell(
+                        key: const Key('today-see-math-toggle'),
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () => setState(() => _showMath = !_showMath),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          child: Row(
+                            children: <Widget>[
+                              Text(
+                                'See the math',
+                                style: theme.textTheme.labelLarge?.copyWith(
+                                  color: theme.colorScheme.primary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Icon(
+                                _showMath
+                                    ? Icons.keyboard_arrow_up_rounded
+                                    : Icons.keyboard_arrow_down_rounded,
+                                color: theme.colorScheme.primary,
+                                size: 20,
+                              ),
+                            ],
                           ),
                         ),
-                        Icon(
-                          _showMath
-                              ? Icons.keyboard_arrow_up_rounded
-                              : Icons.keyboard_arrow_down_rounded,
-                          color: theme.colorScheme.primary,
-                        ),
-                      ],
+                      ),
                     ),
-                  ),
+                    TextButton.icon(
+                      key: const Key('today-reconcile-needs-btn'),
+                      onPressed: () => showReconcileBalanceSheet(
+                        context,
+                        controller,
+                        initialBucket: ReconcileBucket.needs,
+                      ),
+                      icon: const Icon(Icons.tune_rounded, size: 16),
+                      label: const Text('Reconcile'),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                  ],
                 ),
                 AnimatedCrossFade(
                   duration: const Duration(milliseconds: 220),
@@ -417,6 +439,7 @@ class _TodayScreenState extends State<TodayScreen> {
                     currencyCode: currency,
                     hideAmounts: hide,
                   ),
+                  key: const Key('today-fun-money-amount'),
                   style: EarnWellTheme.tabularStyle(
                     theme.textTheme.titleMedium!.copyWith(
                       fontWeight: FontWeight.w700,
@@ -424,6 +447,22 @@ class _TodayScreenState extends State<TodayScreen> {
                           ? EarnWellColors.rose
                           : EarnWellColors.indigo,
                     ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                IconButton(
+                  key: const Key('today-reconcile-fun-btn'),
+                  tooltip: 'Reconcile Fun money',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => showReconcileBalanceSheet(
+                    context,
+                    controller,
+                    initialBucket: ReconcileBucket.funMoney,
+                  ),
+                  icon: Icon(
+                    Icons.tune_rounded,
+                    size: 18,
+                    color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
               ],

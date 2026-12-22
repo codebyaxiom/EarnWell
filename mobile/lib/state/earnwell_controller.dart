@@ -15,6 +15,7 @@ import '../data/db/earnwell_schema.dart';
 import '../data/remote/earnwell_api_client.dart';
 import '../data/repositories/budget_repository.dart';
 import '../data/sync/sync_engine.dart';
+import '../domain/engine/balance_reconciler.dart';
 import '../domain/engine/bucket_list_allocator.dart';
 import '../domain/engine/daily_spendable_calculator.dart';
 import '../domain/engine/insights_calculator.dart';
@@ -1001,6 +1002,75 @@ class EarnWellController extends ChangeNotifier {
       rethrow;
     }
     notifyListeners();
+  }
+
+  BalanceReconciliationPreview? previewBalanceReconciliation({
+    required ReconcileBucket bucket,
+    required int actualCashOnHandCentavos,
+  }) {
+    final cycle = activeCycle;
+    final snapshot = dailySnapshot;
+    if (cycle == null || snapshot == null || actualCashOnHandCentavos < 0) {
+      return null;
+    }
+    return BalanceReconciler.preview(
+      cycle: cycle,
+      todayYmd: todayYmd,
+      needsSpentBeforeTodayCentavos: snapshot.needsSpentBeforeTodayCentavos,
+      needsSpentTodayCentavos: snapshot.needsSpentTodayCentavos,
+      funSpentInCycleCentavos: snapshot.funSpentInCycleCentavos,
+      bucket: bucket,
+      actualCashOnHandCentavos: actualCashOnHandCentavos,
+    );
+  }
+
+  Future<BalanceReconciliationResult?> reconcileActiveCycleBalance({
+    required ReconcileBucket bucket,
+    required int actualCashOnHandCentavos,
+    String? note,
+  }) async {
+    final cycle = activeCycle;
+    if (cycle == null) {
+      return null;
+    }
+    lastError = null;
+    try {
+      final result = await repository.reconcileBucketBalance(
+        cycleId: cycle.id,
+        bucket: bucket,
+        actualCashOnHandCentavos: actualCashOnHandCentavos,
+        todayYmd: todayYmd,
+        note: note,
+        nowIso: _nowTimestampIso(),
+      );
+      await _loadAllData();
+      await _syncNotifications();
+      notifyListeners();
+      return result;
+    } catch (err) {
+      lastError = 'Could not reconcile balance: $err';
+      notifyListeners();
+      rethrow;
+    }
+  }
+
+  Future<void> undoBalanceReconciliation(
+    BalanceReconciliationResult result,
+  ) async {
+    lastError = null;
+    try {
+      await repository.undoBalanceReconciliation(
+        result,
+        nowIso: _nowTimestampIso(),
+      );
+      await _loadAllData();
+      await _syncNotifications();
+      notifyListeners();
+    } catch (err) {
+      lastError = 'Could not undo reconciliation: $err';
+      notifyListeners();
+      rethrow;
+    }
   }
 
   Future<void> deleteKeywordRule(String ruleId) async {

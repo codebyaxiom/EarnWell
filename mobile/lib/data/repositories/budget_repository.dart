@@ -4,6 +4,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/utils/time_manila.dart';
+import '../../domain/engine/balance_reconciler.dart';
 import '../../domain/engine/daily_spendable_calculator.dart';
 import '../../domain/engine/payday_allocator.dart';
 import '../../domain/engine/savings_rebalancer.dart';
@@ -41,6 +42,23 @@ class FlexibleLoanPaymentResult {
   final RecurringItemModel updatedLoan;
   final int appliedAmountCentavos;
   final bool reachedPaidOff;
+}
+
+class BalanceReconciliationResult {
+  const BalanceReconciliationResult({
+    required this.preview,
+    required this.cycleId,
+    this.createdExpenseId,
+    this.previousBucketBudgetCentavos,
+  });
+
+  final BalanceReconciliationPreview preview;
+  final String cycleId;
+  final String? createdExpenseId;
+  final int? previousBucketBudgetCentavos;
+
+  bool get didChange =>
+      preview.direction != ReconciliationDirection.alreadyBalanced;
 }
 
 /// Offline-first ACID repository bridging pure Dart financial calculators with
@@ -1743,6 +1761,196 @@ class BudgetRepository {
       needsSpentTodayCentavos: needsToday,
       funSpentInCycleCentavos: funSpentInCycle,
     );
+  }
+
+  /// Aligns [bucket] inside [cycleId] to [actualCashOnHandCentavos] atomically.
+  ///
+  /// Missed spending logs one `Balance Adjustment` expense backdated to
+  /// yesterday so today's Daily Spendable recalibrates smoothly across
+  /// remaining days. Surplus cash increases only the chosen bucket budget.
+  Future<BalanceReconciliationResult> reconcileBucketBalance({
+    required String cycleId,
+    required ReconcileBucket bucket,
+    required int actualCashOnHandCentavos,
+    required String todayYmd,
+    String? note,
+    String? userId,
+    String? nowIso,
+  }) async {
+    if (actualCashOnHandCentavos < 0) {
+      throw ArgumentError.value(
+        actualCashOnHandCentavos,
+        'actualCashOnHandCentavos',
+        'Actual cash on hand cannot be negative.',
+      );
+    }
+
+    final uid = userId ?? defaultUserId;
+    final now = nowIso ?? TimeManila.nowManilaIso();
+    final db = await _db.open();
+
+    return db.transaction((txn) async {
+      final cycleRows = await txn.query(
+        'payday_cycles',
+        where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
+        whereArgs: <Object?>[cycleId, uid],
+        limit: 1,
+      );
+      if (cycleRows.isEmpty) {
+        throw StateError('Payday cycle "$cycleId" not found.');
+      }
+      final cycle = PaydayCycleModel.fromMap(cycleRows.first);
+
+      final needsBeforeToday = Sqflite.firstIntValue(
+            await txn.rawQuery(
+              '''
+              SELECT COALESCE(SUM(amount_centavos), 0)
+              FROM expenses
+              WHERE user_id = ? AND cycle_id = ? AND bucket = 'needs'
+                AND deleted_at IS NULL AND substr(spent_at, 1, 10) < ?
+              ''',
+              <Object?>[uid, cycle.id, todayYmd],
+            ),
+          ) ??
+          0;
+      final needsToday = Sqflite.firstIntValue(
+            await txn.rawQuery(
+              '''
+              SELECT COALESCE(SUM(amount_centavos), 0)
+              FROM expenses
+              WHERE user_id = ? AND cycle_id = ? AND bucket = 'needs'
+                AND deleted_at IS NULL AND substr(spent_at, 1, 10) = ?
+              ''',
+              <Object?>[uid, cycle.id, todayYmd],
+            ),
+          ) ??
+          0;
+      final funSpentInCycle = Sqflite.firstIntValue(
+            await txn.rawQuery(
+              '''
+              SELECT COALESCE(SUM(amount_centavos), 0)
+              FROM expenses
+              WHERE user_id = ? AND cycle_id = ? AND bucket = 'fun_money'
+                AND deleted_at IS NULL
+              ''',
+              <Object?>[uid, cycle.id],
+            ),
+          ) ??
+          0;
+
+      final preview = BalanceReconciler.preview(
+        cycle: cycle,
+        todayYmd: todayYmd,
+        needsSpentBeforeTodayCentavos: needsBeforeToday,
+        needsSpentTodayCentavos: needsToday,
+        funSpentInCycleCentavos: funSpentInCycle,
+        bucket: bucket,
+        actualCashOnHandCentavos: actualCashOnHandCentavos,
+      );
+
+      if (preview.direction == ReconciliationDirection.alreadyBalanced) {
+        return BalanceReconciliationResult(
+          preview: preview,
+          cycleId: cycle.id,
+        );
+      }
+
+      if (preview.direction == ReconciliationDirection.missedExpenses) {
+        final yesterdayYmd = TimeManila.addDaysToYmd(todayYmd, -1);
+        final backdatedSpentAt = '${yesterdayYmd}T23:59:00.000+08:00';
+        final expenseId = _uuid.v4();
+        final cleanNote =
+            (note != null && note.trim().isNotEmpty) ? note.trim() : null;
+        await txn.insert('expenses', <String, Object?>{
+          'id': expenseId,
+          'user_id': uid,
+          'cycle_id': cycle.id,
+          'bucket_list_item_id': null,
+          'bucket': bucket == ReconcileBucket.needs
+              ? ExpenseBucket.needs.dbValue
+              : ExpenseBucket.funMoney.dbValue,
+          'category': 'Balance Adjustment',
+          'note': cleanNote ??
+              (bucket == ReconcileBucket.needs
+                  ? 'Reconciled cash on hand'
+                  : 'Reconciled Fun money balance'),
+          'amount_centavos': preview.deltaCentavos,
+          'spent_at': backdatedSpentAt,
+          'updated_at': now,
+          'server_updated_at': null,
+          'deleted_at': null,
+          'sync_status': 'dirty',
+        });
+        return BalanceReconciliationResult(
+          preview: preview,
+          cycleId: cycle.id,
+          createdExpenseId: expenseId,
+        );
+      }
+
+      final previousBudget = bucket == ReconcileBucket.needs
+          ? cycle.needsBudgetCentavos
+          : cycle.funBudgetCentavos;
+      final column = bucket == ReconcileBucket.needs
+          ? 'needs_budget_centavos'
+          : 'fun_budget_centavos';
+      await txn.update(
+        'payday_cycles',
+        <String, Object?>{
+          column: previousBudget + preview.deltaCentavos,
+          'updated_at': now,
+          'sync_status': 'dirty',
+        },
+        where: 'id = ? AND user_id = ?',
+        whereArgs: <Object?>[cycle.id, uid],
+      );
+      return BalanceReconciliationResult(
+        preview: preview,
+        cycleId: cycle.id,
+        previousBucketBudgetCentavos: previousBudget,
+      );
+    });
+  }
+
+  /// Reverts a reconciliation applied by [reconcileBucketBalance].
+  Future<void> undoBalanceReconciliation(
+    BalanceReconciliationResult result, {
+    String? userId,
+    String? nowIso,
+  }) async {
+    final uid = userId ?? defaultUserId;
+    final now = nowIso ?? TimeManila.nowManilaIso();
+    final db = await _db.open();
+
+    if (result.createdExpenseId != null) {
+      await db.update(
+        'expenses',
+        <String, Object?>{
+          'deleted_at': now,
+          'updated_at': now,
+          'sync_status': 'dirty',
+        },
+        where: 'id = ? AND user_id = ?',
+        whereArgs: <Object?>[result.createdExpenseId, uid],
+      );
+      return;
+    }
+
+    if (result.previousBucketBudgetCentavos != null) {
+      final column = result.preview.bucket == ReconcileBucket.needs
+          ? 'needs_budget_centavos'
+          : 'fun_budget_centavos';
+      await db.update(
+        'payday_cycles',
+        <String, Object?>{
+          column: result.previousBucketBudgetCentavos,
+          'updated_at': now,
+          'sync_status': 'dirty',
+        },
+        where: 'id = ? AND user_id = ?',
+        whereArgs: <Object?>[result.cycleId, uid],
+      );
+    }
   }
 
   Future<void> _learnKeywordRuleTxn(

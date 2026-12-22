@@ -80,6 +80,7 @@ remaining_today = daily_spendable_limit - needs_spent_today_centavos
 ```
 
 Unspent today increases `needs_available_start_of_day` tomorrow; overspending logs honestly, fires at most 1 alert per day, and auto-recalibrates tomorrow's limit across remaining days.
+* **Reconcile Cash on Hand (Manual Balance Reset):** Tapping `Reconcile` on `Today` (or the tune icon on `Fun money`) lets users enter actual cash currently held. If lower than EarnWell shows (missed days of logging), one `Balance Adjustment` expense is inserted backdated to yesterday (`23:59 +08:00`) so today's Daily Spendable recalibrates smoothly across remaining days without falsely triggering today's overspend ring. If higher (surplus or over-logged expense), only that bucket's budget (`needs_budget_centavos` or `fun_budget_centavos`) increases without distorting net income, bills, or savings. Supports live preview, 1-tap `Undo`, and full cloud sync parity with zero schema changes.
 
 ### 2.3 Savings Goals (ON/OFF Toggles) & Bucket List
 * **Savings Goals:** 3 default types (`emergency` suggesting 3-6 months of `Needs + Bills`, `sinking` with target date per-payday math, `investment` no deadline) plus unlimited `custom` user-named goals. Every goal has an `is_active` ON/OFF toggle and editable `allocation_weight`; toggling OFF or reaching 100% auto-rebalances remaining ON goals. If all goals are OFF or 100% full, savings route to an `Unassigned Savings` holding bucket.
@@ -175,7 +176,7 @@ erDiagram
 | :--- | :--- |
 | **Current Phase** | Phase 6 - Audit, Deploy & Signed Release (Next) |
 | **Last Completed** | Phase 5 Complete: Added `http` and `flutter_secure_storage` (`EncryptedSharedPreferences`) behind DIP `SecureStorageGateway`, `EarnWellApiClient` with `includeAuth` 401 session-revocation guard, active-owner scoping (`defaultUserId`) + `countDirtyRows()` across `BudgetRepository`, topological 9-table delta `SyncEngine` (bounded exponential backoff `500/1500/3500ms` + jitter + `Retry-After` cap, strips `sync_status`/`local_image_path` outbound, preserves local `local_image_path` inbound, keeps newer in-flight local dirty edits, resolves `keyword_rules` collisions, best-effort telemetry), `EarnWellController` cloud auth & `local_owner -> user_id` claim flow, live Settings Cloud Account & Sync UI (`_CloudSyncCard` + `_CloudAuthSheet`), `mobile/test/phase5_sync_test.dart`, live Dart-to-Express 9-table round-trip on port `3111`, and debug APK (`102.24 MB`) verified live on Infinix GT 20 Pro (`1207025466014691`, PID `21497`). |
-| **Test Pass Rate** | 50 / 50 Flutter Tests + 8 / 8 Backend E2E & Security Tests (port 3111) + Live Dart-to-Express 9-Table Round-Trip \| 0 Analyze Issues \| 100% Vault Audit |
+| **Test Pass Rate** | 56 / 56 Flutter Tests + 8 / 8 Backend E2E & Security Tests (port 3111) + Live Dart-to-Express 9-Table Round-Trip \| 0 Analyze Issues \| 100% Vault Audit |
 | **Active Ports** | Backend Dev: `3011` \| Isolated Test: `3111` |
 | **Blockers** | None |
 
