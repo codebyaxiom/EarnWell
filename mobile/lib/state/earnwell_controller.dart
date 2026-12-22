@@ -1,14 +1,20 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/services/app_lock_service.dart';
 import '../core/services/notification_service.dart';
+import '../core/services/secure_storage_service.dart';
 import '../core/utils/time_manila.dart';
 import '../data/backup/local_backup_service.dart';
 import '../data/db/earnwell_database.dart';
+import '../data/db/earnwell_schema.dart';
+import '../data/remote/earnwell_api_client.dart';
 import '../data/repositories/budget_repository.dart';
+import '../data/sync/sync_engine.dart';
 import '../domain/engine/bucket_list_allocator.dart';
 import '../domain/engine/daily_spendable_calculator.dart';
 import '../domain/engine/insights_calculator.dart';
@@ -41,6 +47,10 @@ class EarnWellController extends ChangeNotifier {
     NotificationGateway? notificationGateway,
     AppLockGateway? appLockGateway,
     LocalBackupService? backupService,
+    SecureStorageGateway? secureStorage,
+    http.Client? httpClient,
+    EarnWellApiClient? apiClient,
+    Future<void> Function(Duration)? syncDelayFn,
   })  : _prefs = prefs,
         _hasCustomTodayProvider = todayYmdProvider != null,
         _todayYmdProvider = todayYmdProvider ?? TimeManila.todayManilaYmd,
@@ -48,8 +58,35 @@ class EarnWellController extends ChangeNotifier {
           notificationGateway ?? const NoopNotificationGateway(),
         ),
         appLockGateway = appLockGateway ?? const NoopAppLockGateway(),
-        backupService = backupService ?? LocalBackupService(database);
+        backupService = backupService ?? LocalBackupService(database),
+        _secureStorage = secureStorage ?? MemorySecureStorageGateway() {
+    if (apiClient != null) {
+      _apiClient = apiClient;
+      _ownsApiClient = false;
+    } else {
+      _apiClient = EarnWellApiClient(
+        baseUrl: _defaultApiBaseUrl,
+        httpClient: httpClient,
+        onSessionRevoked: (reason) => signOutCloud(reason: reason),
+      );
+      _ownsApiClient = true;
+    }
+    syncEngine = SyncEngine(
+      database: database,
+      apiClient: _apiClient,
+      delayFn: syncDelayFn,
+    );
+  }
 
+  static const String _defaultApiBaseUrl = String.fromEnvironment(
+    'EARNWELL_API_URL',
+    defaultValue: 'http://127.0.0.1:3011',
+  );
+  static const String _secureJwtKey = 'earnwell_jwt_token';
+  static const String _prefApiBaseUrlKey = 'earnwell_api_base_url';
+  static const String _prefActiveOwnerKey = 'earnwell_active_owner_id';
+  static const String _prefCloudUserJsonKey = 'earnwell_cloud_user_json';
+  static const String _prefLastSyncPrefix = 'earnwell_last_sync_at_';
   static const String _prefCurrencyKey = 'earnwell_currency';
   static const String _prefThemeModeKey = 'earnwell_theme_mode';
   static const String _prefHideAmountsKey = 'earnwell_hide_amounts';
@@ -71,6 +108,10 @@ class EarnWellController extends ChangeNotifier {
   final NotificationCoordinator notificationCoordinator;
   final AppLockGateway appLockGateway;
   final LocalBackupService backupService;
+  final SecureStorageGateway _secureStorage;
+  late final EarnWellApiClient _apiClient;
+  late final bool _ownsApiClient;
+  late final SyncEngine syncEngine;
   SharedPreferences? _prefs;
   final bool _hasCustomTodayProvider;
   final String Function() _todayYmdProvider;
@@ -78,6 +119,16 @@ class EarnWellController extends ChangeNotifier {
   bool isLoading = false;
   bool isInitialized = false;
   String? lastError;
+
+  String apiBaseUrl = _defaultApiBaseUrl;
+  String activeOwnerId = localOwnerUserId;
+  CloudUserProfile? cloudUser;
+  String? lastSyncAtIso;
+  int pendingDirtyCount = 0;
+  bool isSyncing = false;
+  String? lastSyncError;
+
+  bool get isCloudSignedIn => cloudUser != null;
 
   String currencyCode = 'PHP';
   ThemeMode themeMode = ThemeMode.dark;
@@ -209,6 +260,35 @@ class EarnWellController extends ChangeNotifier {
       );
 
       await notificationCoordinator.initialize();
+
+      apiBaseUrl = _prefs!.getString(_prefApiBaseUrlKey) ?? _defaultApiBaseUrl;
+      _apiClient.updateBaseUrl(apiBaseUrl);
+
+      activeOwnerId =
+          _prefs!.getString(_prefActiveOwnerKey) ?? localOwnerUserId;
+      repository.defaultUserId = activeOwnerId;
+
+      final savedToken = await _secureStorage.read(_secureJwtKey);
+      final savedUserJson = _prefs!.getString(_prefCloudUserJsonKey);
+      if (savedToken != null &&
+          savedToken.isNotEmpty &&
+          savedUserJson != null &&
+          savedUserJson.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(savedUserJson);
+          if (decoded is Map) {
+            cloudUser = CloudUserProfile.fromJson(
+              decoded.cast<String, Object?>(),
+            );
+          }
+        } catch (_) {
+          cloudUser = null;
+        }
+      } else {
+        cloudUser = null;
+      }
+      lastSyncAtIso = _prefs!.getString('$_prefLastSyncPrefix$activeOwnerId');
+
       await database.open();
       await _loadAllData();
       await _syncNotifications();
@@ -1017,6 +1097,143 @@ class EarnWellController extends ChangeNotifier {
     );
   }
 
+  Future<void> updateApiBaseUrl(String rawUrl) async {
+    final trimmed = rawUrl.trim();
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty) {
+      throw ArgumentError('Enter a valid http:// or https:// server URL.');
+    }
+    var normalized = trimmed;
+    while (normalized.endsWith('/')) {
+      normalized = normalized.substring(0, normalized.length - 1);
+    }
+    apiBaseUrl = normalized;
+    _apiClient.updateBaseUrl(normalized);
+    lastSyncError = null;
+    notifyListeners();
+    _prefs ??= await SharedPreferences.getInstance();
+    await _prefs!.setString(_prefApiBaseUrlKey, normalized);
+  }
+
+  Future<AuthConfigResponse> fetchAuthConfig() {
+    return _apiClient.getAuthConfig();
+  }
+
+  Future<void> signInWithCloud({
+    required String email,
+    required String password,
+  }) async {
+    lastSyncError = null;
+    final auth = await _apiClient.login(email: email, password: password);
+    await _completeCloudAuth(auth);
+  }
+
+  Future<void> registerWithCloud({
+    required String email,
+    required String password,
+    String? displayName,
+    String? inviteCode,
+  }) async {
+    lastSyncError = null;
+    final auth = await _apiClient.register(
+      email: email,
+      password: password,
+      displayName: displayName,
+      currencyCode: currencyCode,
+      inviteCode: inviteCode,
+    );
+    await _completeCloudAuth(auth);
+  }
+
+  Future<void> _completeCloudAuth(AuthResponse auth) async {
+    if (auth.token.isEmpty || auth.user.id.isEmpty) {
+      throw const FormatException('Server returned an incomplete auth session.');
+    }
+    _prefs ??= await SharedPreferences.getInstance();
+    await _secureStorage.write(_secureJwtKey, auth.token);
+
+    activeOwnerId = auth.user.id;
+    cloudUser = auth.user;
+    repository.defaultUserId = activeOwnerId;
+    await _prefs!.setString(_prefActiveOwnerKey, activeOwnerId);
+    await _prefs!.setString(
+      _prefCloudUserJsonKey,
+      jsonEncode(auth.user.toJson()),
+    );
+
+    await database.claimLocalOwnerRecords(auth.user.id);
+    lastSyncAtIso = _prefs!.getString('$_prefLastSyncPrefix${auth.user.id}');
+    lastSyncError = null;
+    await _loadAllData();
+    notifyListeners();
+
+    await syncNow();
+  }
+
+  Future<SyncRunResult?> syncNow() async {
+    if (isSyncing) {
+      return null;
+    }
+    final token = await _secureStorage.read(_secureJwtKey);
+    if (token == null || token.isEmpty || cloudUser == null) {
+      return null;
+    }
+
+    isSyncing = true;
+    lastSyncError = null;
+    notifyListeners();
+
+    try {
+      final result = await syncEngine.syncNow(
+        token: token,
+        userId: activeOwnerId,
+        since: lastSyncAtIso,
+      );
+      _prefs ??= await SharedPreferences.getInstance();
+      lastSyncAtIso = result.serverTime;
+      await _prefs!.setString(
+        '$_prefLastSyncPrefix$activeOwnerId',
+        result.serverTime,
+      );
+      await _loadAllData();
+      return result;
+    } on ApiException catch (err) {
+      lastSyncError = err.message;
+      if (err.statusCode != 401) {
+        await syncEngine.reportClientError(
+          code: 'SYNC_API_ERROR',
+          message: err.message,
+          metadata: <String, Object?>{'status_code': err.statusCode},
+          token: token,
+        );
+      }
+      return null;
+    } catch (err) {
+      lastSyncError = 'Sync failed: $err';
+      await syncEngine.reportClientError(
+        code: 'SYNC_UNEXPECTED_ERROR',
+        message: err.toString(),
+        token: token,
+      );
+      return null;
+    } finally {
+      isSyncing = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> signOutCloud({String? reason}) async {
+    await _secureStorage.delete(_secureJwtKey);
+    _prefs ??= await SharedPreferences.getInstance();
+    await _prefs!.remove(_prefCloudUserJsonKey);
+    cloudUser = null;
+    lastSyncError = reason;
+    // Keep activeOwnerId intact so all claimed local SQLite data stays visible offline.
+    notifyListeners();
+  }
+
   Future<void> _loadAllData() async {
     final cycle = await repository.getActiveCycle();
     activeCycle = cycle;
@@ -1028,6 +1245,7 @@ class EarnWellController extends ChangeNotifier {
     savingsGoals = await repository.listSavingsGoals();
     bucketListItems = await repository.listBucketListItems();
     keywordRules = await repository.listKeywordRules();
+    pendingDirtyCount = await repository.countDirtyRows();
 
     if (cycle != null) {
       dailySnapshot =
@@ -1048,5 +1266,13 @@ class EarnWellController extends ChangeNotifier {
       return '${todayYmd}T12:00:00.000+08:00';
     }
     return TimeManila.nowManilaIso();
+  }
+
+  @override
+  void dispose() {
+    if (_ownsApiClient) {
+      _apiClient.close();
+    }
+    super.dispose();
   }
 }

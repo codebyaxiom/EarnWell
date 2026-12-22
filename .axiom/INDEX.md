@@ -32,7 +32,7 @@
 
 ---
 
-- **Profile:** `mobile` | **Bundled:** 22 playbooks | **Synced:** 2026-12-22 21:18
+- **Profile:** `mobile` | **Bundled:** 22 playbooks | **Synced:** 2026-12-22 21:58
 - **Refresh after adding new TikTok/Obsidian notes:**
 ```powershell
 powershell -ExecutionPolicy Bypass -File "D:\Axiom_Vault\03 Resources\init_project_anchor.ps1" -ProjectPath "D:\Projects\mobile_projects\EarnWell" -SpecName "EarnWell" -Profile mobile -RefreshDocs

@@ -481,23 +481,557 @@ class SettingsScreen extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 18),
-                _SectionHeader('Cloud sync'),
-                Card(
-                  child: ListTile(
-                    leading: const Icon(
-                      Icons.cloud_off_outlined,
-                      color: EarnWellColors.emerald,
-                    ),
-                    title: const Text('Offline-first mode active'),
-                    subtitle: const Text(
-                      'All data lives privately in local SQLite. Optional multi-device Cloud Sync arrives in Phase 5.',
-                    ),
-                  ),
-                ),
+                _SectionHeader('Cloud account & sync'),
+                _CloudSyncCard(controller: controller),
               ],
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+class _CloudSyncCard extends StatelessWidget {
+  const _CloudSyncCard({required this.controller});
+
+  final EarnWellController controller;
+
+  String _formatSyncTime(String? iso) {
+    if (iso == null || iso.isEmpty) {
+      return 'Never synced';
+    }
+    if (iso.length >= 16) {
+      return '${iso.substring(0, 10)} ${iso.substring(11, 16)}';
+    }
+    return iso;
+  }
+
+  Future<void> _showEditUrlDialog(BuildContext context) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final urlController = TextEditingController(text: controller.apiBaseUrl);
+    String? errorText;
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Cloud server URL'),
+          content: TextField(
+            key: const Key('settings-api-url-input'),
+            controller: urlController,
+            keyboardType: TextInputType.url,
+            autocorrect: false,
+            decoration: InputDecoration(
+              labelText: 'Base URL',
+              hintText: 'https://earnwell.example.com',
+              errorText: errorText,
+            ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: const Key('settings-api-url-save-btn'),
+              onPressed: () async {
+                try {
+                  await controller.updateApiBaseUrl(urlController.text);
+                  if (dialogContext.mounted) {
+                    Navigator.of(dialogContext).pop();
+                  }
+                  messenger.clearSnackBars();
+                  messenger.showSnackBar(
+                    const SnackBar(content: Text('Updated cloud server URL.')),
+                  );
+                } catch (err) {
+                  setDialogState(() {
+                    errorText = err.toString().replaceFirst('Invalid argument(s): ', '');
+                  });
+                }
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    urlController.dispose();
+  }
+
+  Future<void> _showAuthSheet(BuildContext context) async {
+    final messenger = ScaffoldMessenger.of(context);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _CloudAuthSheet(
+        controller: controller,
+        parentMessenger: messenger,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final user = controller.cloudUser;
+    final pending = controller.pendingDirtyCount;
+    final syncError = controller.lastSyncError;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        'Server URL',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        controller.apiBaseUrl,
+                        key: const Key('settings-api-url-text'),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+                TextButton(
+                  key: const Key('settings-edit-api-url-btn'),
+                  onPressed: () => _showEditUrlDialog(context),
+                  child: const Text('Edit URL'),
+                ),
+              ],
+            ),
+            const Divider(height: 18),
+            if (user == null) ...<Widget>[
+              Row(
+                children: <Widget>[
+                  const Icon(
+                    Icons.cloud_off_outlined,
+                    color: EarnWellColors.emerald,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        const Text(
+                          'Offline-first mode active',
+                          style: TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        Text(
+                          '$pending pending local ${pending == 1 ? 'change' : 'changes'}. Sign in to back up and sync across devices.',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              if (syncError != null && syncError.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 10),
+                Text(
+                  syncError,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: EarnWellColors.amber,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  key: const Key('settings-cloud-auth-btn'),
+                  onPressed: () => _showAuthSheet(context),
+                  icon: const Icon(Icons.cloud_upload_outlined, size: 18),
+                  label: const Text('Sign in / Create account'),
+                ),
+              ),
+            ] else ...<Widget>[
+              Row(
+                children: <Widget>[
+                  const Icon(
+                    Icons.cloud_done_outlined,
+                    color: EarnWellColors.emerald,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          user.email,
+                          key: const Key('settings-cloud-email-text'),
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        Text(
+                          'Last sync: ${_formatSyncTime(controller.lastSyncAtIso)}',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        Text(
+                          pending == 0
+                              ? 'All synced'
+                              : '$pending pending ${pending == 1 ? 'change' : 'changes'}',
+                          key: const Key('settings-sync-status-text'),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: pending == 0
+                                ? EarnWellColors.emerald
+                                : EarnWellColors.amber,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              if (syncError != null && syncError.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 10),
+                Text(
+                  syncError,
+                  key: const Key('settings-sync-error-text'),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: EarnWellColors.amber,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  FilledButton.icon(
+                    key: const Key('settings-sync-now-btn'),
+                    onPressed: controller.isSyncing
+                        ? null
+                        : () async {
+                            final messenger = ScaffoldMessenger.of(context);
+                            final res = await controller.syncNow();
+                            if (res != null) {
+                              messenger.clearSnackBars();
+                              messenger.showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'Synced ${res.pushedCount} up, ${res.pulledCount} down.',
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                    icon: controller.isSyncing
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.sync_rounded, size: 16),
+                    label: Text(controller.isSyncing ? 'Syncing...' : 'Sync now'),
+                  ),
+                  OutlinedButton.icon(
+                    key: const Key('settings-sign-out-btn'),
+                    onPressed: controller.isSyncing
+                        ? null
+                        : () async {
+                            await controller.signOutCloud();
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context)
+                                ..clearSnackBars()
+                                ..showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      'Signed out. Local data remains available offline.',
+                                    ),
+                                  ),
+                                );
+                            }
+                          },
+                    icon: const Icon(Icons.logout_rounded, size: 16),
+                    label: const Text('Sign out'),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CloudAuthSheet extends StatefulWidget {
+  const _CloudAuthSheet({
+    required this.controller,
+    required this.parentMessenger,
+  });
+
+  final EarnWellController controller;
+  final ScaffoldMessengerState parentMessenger;
+
+  @override
+  State<_CloudAuthSheet> createState() => _CloudAuthSheetState();
+}
+
+class _CloudAuthSheetState extends State<_CloudAuthSheet> {
+  final TextEditingController _emailController = TextEditingController();
+  final TextEditingController _passwordController = TextEditingController();
+  final TextEditingController _displayNameController = TextEditingController();
+  final TextEditingController _inviteCodeController = TextEditingController();
+
+  bool _isRegisterMode = false;
+  bool _inviteCodeRequired = false;
+  bool _loadingConfig = true;
+  bool _submitting = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAuthConfig();
+  }
+
+  Future<void> _loadAuthConfig() async {
+    try {
+      final cfg = await widget.controller.fetchAuthConfig();
+      if (mounted) {
+        setState(() {
+          _inviteCodeRequired = cfg.inviteCodeRequired;
+          _loadingConfig = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _loadingConfig = false);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _emailController.dispose();
+    _passwordController.dispose();
+    _displayNameController.dispose();
+    _inviteCodeController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final email = _emailController.text.trim();
+    final password = _passwordController.text;
+    if (email.isEmpty || !email.contains('@')) {
+      setState(() => _error = 'Enter a valid email address.');
+      return;
+    }
+    if (password.isEmpty || (_isRegisterMode && password.length < 8)) {
+      setState(
+        () => _error = _isRegisterMode
+            ? 'Password must be at least 8 characters.'
+            : 'Enter your password.',
+      );
+      return;
+    }
+    if (_isRegisterMode &&
+        _inviteCodeRequired &&
+        _inviteCodeController.text.trim().isEmpty) {
+      setState(() => _error = 'An invite code is required to register.');
+      return;
+    }
+
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+
+    try {
+      if (_isRegisterMode) {
+        await widget.controller.registerWithCloud(
+          email: email,
+          password: password,
+          displayName: _displayNameController.text.trim(),
+          inviteCode: _inviteCodeController.text.trim(),
+        );
+      } else {
+        await widget.controller.signInWithCloud(
+          email: email,
+          password: password,
+        );
+      }
+      if (mounted) {
+        Navigator.of(context).pop();
+      }
+      widget.parentMessenger.clearSnackBars();
+      widget.parentMessenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            _isRegisterMode
+                ? 'Account created and local records claimed.'
+                : 'Signed in and local records claimed.',
+          ),
+        ),
+      );
+    } catch (err) {
+      if (mounted) {
+        setState(() => _error = err.toString());
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _submitting = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          16,
+          20,
+          24 + MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              _isRegisterMode ? 'Create cloud account' : 'Sign in to Cloud Sync',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Your existing offline budget stays on this phone and is linked to your account.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              children: <Widget>[
+                ChoiceChip(
+                  key: const Key('cloud-auth-mode-signin'),
+                  label: const Text('Sign in'),
+                  selected: !_isRegisterMode,
+                  onSelected: _submitting
+                      ? null
+                      : (_) => setState(() {
+                            _isRegisterMode = false;
+                            _error = null;
+                          }),
+                ),
+                ChoiceChip(
+                  key: const Key('cloud-auth-mode-register'),
+                  label: const Text('Create account'),
+                  selected: _isRegisterMode,
+                  onSelected: _submitting
+                      ? null
+                      : (_) => setState(() {
+                            _isRegisterMode = true;
+                            _error = null;
+                          }),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (_isRegisterMode) ...<Widget>[
+              TextField(
+                key: const Key('cloud-auth-name-input'),
+                controller: _displayNameController,
+                enabled: !_submitting,
+                decoration: const InputDecoration(
+                  labelText: 'Display name (optional)',
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+            TextField(
+              key: const Key('cloud-auth-email-input'),
+              controller: _emailController,
+              enabled: !_submitting,
+              keyboardType: TextInputType.emailAddress,
+              autocorrect: false,
+              decoration: const InputDecoration(
+                labelText: 'Email',
+                hintText: 'you@example.com',
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('cloud-auth-password-input'),
+              controller: _passwordController,
+              enabled: !_submitting,
+              obscureText: true,
+              decoration: InputDecoration(
+                labelText: _isRegisterMode ? 'Password (min 8 chars)' : 'Password',
+              ),
+            ),
+            if (_isRegisterMode && (_inviteCodeRequired || _loadingConfig)) ...<Widget>[
+              const SizedBox(height: 12),
+              TextField(
+                key: const Key('cloud-auth-invite-input'),
+                controller: _inviteCodeController,
+                enabled: !_submitting,
+                autocorrect: false,
+                decoration: InputDecoration(
+                  labelText: _inviteCodeRequired
+                      ? 'Invite code (required)'
+                      : 'Invite code (checking server...)',
+                ),
+              ),
+            ],
+            if (_error != null) ...<Widget>[
+              const SizedBox(height: 10),
+              Text(
+                _error!,
+                key: const Key('cloud-auth-error-text'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: EarnWellColors.rose,
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                key: const Key('cloud-auth-submit-btn'),
+                onPressed: _submitting ? null : _submit,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  child: Text(
+                    _submitting
+                        ? 'Working...'
+                        : (_isRegisterMode ? 'Create account & sync' : 'Sign in & sync'),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

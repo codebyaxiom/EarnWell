@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'core/services/app_lock_service.dart';
 import 'core/services/notification_service.dart';
+import 'core/services/secure_storage_service.dart';
 import 'core/theme/earnwell_theme.dart';
 import 'data/db/earnwell_database.dart';
 import 'data/repositories/budget_repository.dart';
@@ -54,6 +55,7 @@ class _EarnWellAppState extends State<EarnWellApp>
         repository: BudgetRepository(db),
         notificationGateway: LocalNotificationGateway(),
         appLockGateway: LocalAuthAppLockGateway(),
+        secureStorage: FlutterSecureStorageGateway(),
       );
       _ownsController = true;
     }

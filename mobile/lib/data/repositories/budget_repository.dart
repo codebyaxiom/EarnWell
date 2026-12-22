@@ -49,19 +49,41 @@ class BudgetRepository {
   BudgetRepository(
     this._db, {
     Uuid? uuid,
-  }) : _uuid = uuid ?? const Uuid();
+    String initialUserId = localOwnerUserId,
+  })  : _uuid = uuid ?? const Uuid(),
+        defaultUserId = initialUserId;
 
   final EarnWellDatabase _db;
   final Uuid _uuid;
+  String defaultUserId;
+
+  /// Counts local rows awaiting cloud upload across all 9 synced tables.
+  Future<int> countDirtyRows({String? userId}) async {
+    final uid = userId ?? defaultUserId;
+    final db = await _db.open();
+    var total = 0;
+    for (final table in syncedTableNames) {
+      final count = Sqflite.firstIntValue(
+            await db.rawQuery(
+              "SELECT COUNT(*) FROM $table WHERE user_id = ? AND sync_status = 'dirty'",
+              <Object?>[uid],
+            ),
+          ) ??
+          0;
+      total += count;
+    }
+    return total;
+  }
 
   Future<PaydayCycleModel?> getActiveCycle({
-    String userId = localOwnerUserId,
+    String? userId,
   }) async {
+    final uid = userId ?? defaultUserId;
     final db = await _db.open();
     final rows = await db.query(
       'payday_cycles',
       where: "user_id = ? AND status = 'active' AND deleted_at IS NULL",
-      whereArgs: <Object?>[userId],
+      whereArgs: <Object?>[uid],
       orderBy: 'start_date DESC, updated_at DESC',
       limit: 1,
     );
@@ -72,14 +94,15 @@ class BudgetRepository {
   }
 
   Future<List<PaydayCycleModel>> listAllCycles({
-    String userId = localOwnerUserId,
+    String? userId,
     int limit = 12,
   }) async {
+    final uid = userId ?? defaultUserId;
     final db = await _db.open();
     final rows = await db.query(
       'payday_cycles',
       where: 'user_id = ? AND deleted_at IS NULL',
-      whereArgs: <Object?>[userId],
+      whereArgs: <Object?>[uid],
       orderBy: 'start_date DESC, updated_at DESC',
       limit: limit,
     );
@@ -87,9 +110,10 @@ class BudgetRepository {
   }
 
   Future<List<RecurringItemModel>> listRecurringItems({
-    String userId = localOwnerUserId,
+    String? userId,
     bool activeOnly = true,
   }) async {
+    final uid = userId ?? defaultUserId;
     final db = await _db.open();
     final where = activeOnly
         ? 'user_id = ? AND is_active = 1 AND deleted_at IS NULL'
@@ -97,7 +121,7 @@ class BudgetRepository {
     final rows = await db.query(
       'recurring_items',
       where: where,
-      whereArgs: <Object?>[userId],
+      whereArgs: <Object?>[uid],
       orderBy: 'item_type ASC, priority ASC, due_day ASC, name ASC',
     );
     return rows.map(RecurringItemModel.fromMap).toList();
@@ -116,9 +140,10 @@ class BudgetRepository {
     int? principalCentavos,
     int paidCentavos = 0,
     int priority = 1,
-    String userId = localOwnerUserId,
+    String? userId,
     String? nowIso,
   }) async {
+    final uid = userId ?? defaultUserId;
     final db = await _db.open();
     final isFlexible = itemType == RecurringItemType.flexibleLoan;
     final resolvedFrequency = billingFrequency ??
@@ -128,7 +153,7 @@ class BudgetRepository {
         paidCentavos >= principalCentavos;
     final item = RecurringItemModel(
       id: id ?? _uuid.v4(),
-      userId: userId,
+      userId: uid,
       name: name.trim(),
       itemType: itemType,
       amountCentavos: isFlexible ? 0 : amountCentavos,
@@ -154,26 +179,28 @@ class BudgetRepository {
 
   Future<List<RecurringPaymentModel>> listRecurringPaymentsForItem(
     String recurringItemId, {
-    String userId = localOwnerUserId,
+    String? userId,
   }) async {
+    final uid = userId ?? defaultUserId;
     final db = await _db.open();
     final rows = await db.query(
       'recurring_payments',
       where: 'user_id = ? AND recurring_item_id = ? AND deleted_at IS NULL',
-      whereArgs: <Object?>[userId, recurringItemId],
+      whereArgs: <Object?>[uid, recurringItemId],
       orderBy: 'paid_at DESC, updated_at DESC',
     );
     return rows.map(RecurringPaymentModel.fromMap).toList();
   }
 
   Future<List<SavingsGoalModel>> listSavingsGoals({
-    String userId = localOwnerUserId,
+    String? userId,
   }) async {
+    final uid = userId ?? defaultUserId;
     final db = await _db.open();
     final rows = await db.query(
       'savings_goals',
       where: 'user_id = ? AND deleted_at IS NULL',
-      whereArgs: <Object?>[userId],
+      whereArgs: <Object?>[uid],
       orderBy: 'sort_order ASC, updated_at ASC',
     );
     return rows.map(SavingsGoalModel.fromMap).toList();
@@ -187,21 +214,22 @@ class BudgetRepository {
     String? targetDate,
     int allocationWeight = 25,
     bool isActive = true,
-    String userId = localOwnerUserId,
+    String? userId,
     String? nowIso,
   }) async {
+    final uid = userId ?? defaultUserId;
     final db = await _db.open();
     final maxSort = Sqflite.firstIntValue(
           await db.rawQuery(
             'SELECT COALESCE(MAX(sort_order), 0) FROM savings_goals WHERE user_id = ?',
-            <Object?>[userId],
+            <Object?>[uid],
           ),
         ) ??
         0;
 
     final goal = SavingsGoalModel(
       id: _uuid.v4(),
-      userId: userId,
+      userId: uid,
       name: name.trim(),
       goalType: goalType,
       targetCentavos: targetCentavos,
@@ -221,9 +249,10 @@ class BudgetRepository {
   Future<void> toggleSavingsGoal(
     String goalId, {
     required bool isActive,
-    String userId = localOwnerUserId,
+    String? userId,
     String? nowIso,
   }) async {
+    final uid = userId ?? defaultUserId;
     final db = await _db.open();
     await db.update(
       'savings_goals',
@@ -233,18 +262,19 @@ class BudgetRepository {
         'sync_status': 'dirty',
       },
       where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
-      whereArgs: <Object?>[goalId, userId],
+      whereArgs: <Object?>[goalId, uid],
     );
   }
 
   Future<List<BucketListItemModel>> listBucketListItems({
-    String userId = localOwnerUserId,
+    String? userId,
   }) async {
+    final uid = userId ?? defaultUserId;
     final db = await _db.open();
     final rows = await db.query(
       'bucket_list_items',
       where: 'user_id = ? AND deleted_at IS NULL',
-      whereArgs: <Object?>[userId],
+      whereArgs: <Object?>[uid],
       orderBy: 'priority ASC, updated_at ASC',
     );
     return rows.map(BucketListItemModel.fromMap).toList();
@@ -259,13 +289,14 @@ class BudgetRepository {
     String? referenceUrl,
     String? localImagePath,
     String? coolingOffUntil,
-    String userId = localOwnerUserId,
+    String? userId,
     String? nowIso,
   }) async {
+    final uid = userId ?? defaultUserId;
     final db = await _db.open();
     final item = BucketListItemModel(
       id: _uuid.v4(),
-      userId: userId,
+      userId: uid,
       title: title.trim(),
       itemType: itemType,
       targetCentavos: targetCentavos,
@@ -285,9 +316,10 @@ class BudgetRepository {
 
   Future<void> softDeleteRecurringItem(
     String itemId, {
-    String userId = localOwnerUserId,
+    String? userId,
     String? nowIso,
   }) async {
+    final uid = userId ?? defaultUserId;
     final db = await _db.open();
     final now = nowIso ?? TimeManila.nowManilaIso();
     await db.update(
@@ -299,16 +331,17 @@ class BudgetRepository {
         'sync_status': 'dirty',
       },
       where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
-      whereArgs: <Object?>[itemId, userId],
+      whereArgs: <Object?>[itemId, uid],
     );
   }
 
   Future<void> toggleRecurringItemActive(
     String itemId, {
     required bool isActive,
-    String userId = localOwnerUserId,
+    String? userId,
     String? nowIso,
   }) async {
+    final uid = userId ?? defaultUserId;
     final db = await _db.open();
     await db.update(
       'recurring_items',
@@ -318,7 +351,7 @@ class BudgetRepository {
         'sync_status': 'dirty',
       },
       where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
-      whereArgs: <Object?>[itemId, userId],
+      whereArgs: <Object?>[itemId, uid],
     );
   }
 
@@ -329,9 +362,10 @@ class BudgetRepository {
     int? allocationWeight,
     String? targetDate,
     bool clearTargetDate = false,
-    String userId = localOwnerUserId,
+    String? userId,
     String? nowIso,
   }) async {
+    final uid = userId ?? defaultUserId;
     final db = await _db.open();
     final updates = <String, Object?>{
       'updated_at': nowIso ?? TimeManila.nowManilaIso(),
@@ -355,7 +389,7 @@ class BudgetRepository {
       'savings_goals',
       updates,
       where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
-      whereArgs: <Object?>[goalId, userId],
+      whereArgs: <Object?>[goalId, uid],
     );
   }
 
@@ -365,9 +399,10 @@ class BudgetRepository {
     required int amountCentavos,
     required bool isDeposit,
     String? note,
-    String userId = localOwnerUserId,
+    String? userId,
     String? nowIso,
   }) async {
+    final uid = userId ?? defaultUserId;
     if (amountCentavos <= 0) {
       throw ArgumentError.value(
         amountCentavos,
@@ -382,7 +417,7 @@ class BudgetRepository {
       final rows = await txn.query(
         'savings_goals',
         where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
-        whereArgs: <Object?>[goalId, userId],
+        whereArgs: <Object?>[goalId, uid],
         limit: 1,
       );
       if (rows.isEmpty) {
@@ -398,7 +433,7 @@ class BudgetRepository {
       if (appliedAmount > 0) {
         await txn.insert('savings_transactions', <String, Object?>{
           'id': _uuid.v4(),
-          'user_id': userId,
+          'user_id': uid,
           'goal_id': goal.id,
           'cycle_id': null,
           'tx_type': isDeposit ? 'manual_deposit' : 'withdrawal',
@@ -430,9 +465,10 @@ class BudgetRepository {
   /// Sweeps holding `unassigned_savings_centavos` on [cycleId] into active goals.
   Future<SavingsAllocationResult> sweepUnassignedSavingsToActiveGoals({
     required String cycleId,
-    String userId = localOwnerUserId,
+    String? userId,
     String? nowIso,
   }) async {
+    final uid = userId ?? defaultUserId;
     final db = await _db.open();
     final now = nowIso ?? TimeManila.nowManilaIso();
 
@@ -440,7 +476,7 @@ class BudgetRepository {
       final cycleRows = await txn.query(
         'payday_cycles',
         where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
-        whereArgs: <Object?>[cycleId, userId],
+        whereArgs: <Object?>[cycleId, uid],
         limit: 1,
       );
       if (cycleRows.isEmpty) {
@@ -461,7 +497,7 @@ class BudgetRepository {
       final goals = (await txn.query(
         'savings_goals',
         where: 'user_id = ? AND deleted_at IS NULL',
-        whereArgs: <Object?>[userId],
+        whereArgs: <Object?>[uid],
         orderBy: 'sort_order ASC, updated_at ASC',
       ))
           .map(SavingsGoalModel.fromMap)
@@ -475,7 +511,7 @@ class BudgetRepository {
       for (final grant in allocation.grants) {
         await txn.insert('savings_transactions', <String, Object?>{
           'id': _uuid.v4(),
-          'user_id': userId,
+          'user_id': uid,
           'goal_id': grant.goalId,
           'cycle_id': cycleId,
           'tx_type': 'sweep',
@@ -516,9 +552,10 @@ class BudgetRepository {
 
   Future<void> softDeleteBucketListItem(
     String itemId, {
-    String userId = localOwnerUserId,
+    String? userId,
     String? nowIso,
   }) async {
+    final uid = userId ?? defaultUserId;
     final db = await _db.open();
     final now = nowIso ?? TimeManila.nowManilaIso();
     await db.update(
@@ -529,16 +566,17 @@ class BudgetRepository {
         'sync_status': 'dirty',
       },
       where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
-      whereArgs: <Object?>[itemId, userId],
+      whereArgs: <Object?>[itemId, uid],
     );
   }
 
   Future<void> updateBucketListPriority(
     String itemId, {
     required int priority,
-    String userId = localOwnerUserId,
+    String? userId,
     String? nowIso,
   }) async {
+    final uid = userId ?? defaultUserId;
     final db = await _db.open();
     await db.update(
       'bucket_list_items',
@@ -548,18 +586,19 @@ class BudgetRepository {
         'sync_status': 'dirty',
       },
       where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
-      whereArgs: <Object?>[itemId, userId],
+      whereArgs: <Object?>[itemId, uid],
     );
   }
 
   Future<List<KeywordRuleModel>> listKeywordRules({
-    String userId = localOwnerUserId,
+    String? userId,
   }) async {
+    final uid = userId ?? defaultUserId;
     final db = await _db.open();
     final rows = await db.query(
       'keyword_rules',
       where: 'user_id = ? AND deleted_at IS NULL',
-      whereArgs: <Object?>[userId],
+      whereArgs: <Object?>[uid],
       orderBy: 'hit_count DESC, keyword ASC',
     );
     return rows.map(KeywordRuleModel.fromMap).toList();
@@ -569,9 +608,10 @@ class BudgetRepository {
     required String keyword,
     required ExpenseBucket bucket,
     required String category,
-    String userId = localOwnerUserId,
+    String? userId,
     String? nowIso,
   }) async {
+    final uid = userId ?? defaultUserId;
     if (bucket == ExpenseBucket.bucketList) {
       throw ArgumentError(
         'Keyword rules only support needs or fun_money buckets.',
@@ -589,7 +629,7 @@ class BudgetRepository {
         keyword: normalized,
         bucket: bucket,
         category: category.trim(),
-        userId: userId,
+        userId: uid,
         nowIso: now,
       );
     });
@@ -597,9 +637,10 @@ class BudgetRepository {
 
   Future<void> softDeleteKeywordRule(
     String ruleId, {
-    String userId = localOwnerUserId,
+    String? userId,
     String? nowIso,
   }) async {
+    final uid = userId ?? defaultUserId;
     final db = await _db.open();
     final now = nowIso ?? TimeManila.nowManilaIso();
     await db.update(
@@ -610,14 +651,15 @@ class BudgetRepository {
         'sync_status': 'dirty',
       },
       where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
-      whereArgs: <Object?>[ruleId, userId],
+      whereArgs: <Object?>[ruleId, uid],
     );
   }
 
   Future<Map<String, List<ExpenseModel>>> listExpensesByCycleIds(
     List<String> cycleIds, {
-    String userId = localOwnerUserId,
+    String? userId,
   }) async {
+    final uid = userId ?? defaultUserId;
     if (cycleIds.isEmpty) {
       return const <String, List<ExpenseModel>>{};
     }
@@ -627,7 +669,7 @@ class BudgetRepository {
       'expenses',
       where:
           'user_id = ? AND deleted_at IS NULL AND cycle_id IN ($placeholders)',
-      whereArgs: <Object?>[userId, ...cycleIds],
+      whereArgs: <Object?>[uid, ...cycleIds],
       orderBy: 'spent_at DESC, updated_at DESC',
     );
     final result = <String, List<ExpenseModel>>{
@@ -642,26 +684,28 @@ class BudgetRepository {
 
   Future<List<ExpenseModel>> listExpensesForCycle(
     String cycleId, {
-    String userId = localOwnerUserId,
+    String? userId,
   }) async {
+    final uid = userId ?? defaultUserId;
     final db = await _db.open();
     final rows = await db.query(
       'expenses',
       where: 'user_id = ? AND cycle_id = ? AND deleted_at IS NULL',
-      whereArgs: <Object?>[userId, cycleId],
+      whereArgs: <Object?>[uid, cycleId],
       orderBy: 'spent_at DESC, updated_at DESC',
     );
     return rows.map(ExpenseModel.fromMap).toList();
   }
 
   Future<List<Map<String, Object?>>> listSavingsTransactions({
-    String userId = localOwnerUserId,
+    String? userId,
   }) async {
+    final uid = userId ?? defaultUserId;
     final db = await _db.open();
     return db.query(
       'savings_transactions',
       where: 'user_id = ? AND deleted_at IS NULL',
-      whereArgs: <Object?>[userId],
+      whereArgs: <Object?>[uid],
       orderBy: 'tx_date DESC, updated_at DESC',
     );
   }
@@ -686,9 +730,10 @@ class BudgetRepository {
     String? leftoverFlexibleLoanId,
     int deficitCoverFromSavingsCentavos = 0,
     String? deficitCoverGoalId,
-    String userId = localOwnerUserId,
+    String? userId,
     String? nowIso,
   }) async {
+    final resolvedUserId = userId ?? defaultUserId;
     final db = await _db.open();
     final now = nowIso ?? TimeManila.nowManilaIso();
 
@@ -696,7 +741,7 @@ class BudgetRepository {
       final activeRows = await txn.query(
         'payday_cycles',
         where: "user_id = ? AND status = 'active' AND deleted_at IS NULL",
-        whereArgs: <Object?>[userId],
+        whereArgs: <Object?>[resolvedUserId],
         orderBy: 'start_date DESC, updated_at DESC',
         limit: 1,
       );
@@ -708,14 +753,14 @@ class BudgetRepository {
         final prevNeedsSpent = Sqflite.firstIntValue(
               await txn.rawQuery(
                 "SELECT COALESCE(SUM(amount_centavos), 0) FROM expenses WHERE user_id = ? AND cycle_id = ? AND bucket = 'needs' AND deleted_at IS NULL",
-                <Object?>[userId, prevCycle.id],
+                <Object?>[resolvedUserId, prevCycle.id],
               ),
             ) ??
             0;
         final prevFunSpent = Sqflite.firstIntValue(
               await txn.rawQuery(
                 "SELECT COALESCE(SUM(amount_centavos), 0) FROM expenses WHERE user_id = ? AND cycle_id = ? AND bucket = 'fun_money' AND deleted_at IS NULL",
-                <Object?>[userId, prevCycle.id],
+                <Object?>[resolvedUserId, prevCycle.id],
               ),
             ) ??
             0;
@@ -737,7 +782,7 @@ class BudgetRepository {
       final allActiveRecurring = (await txn.query(
         'recurring_items',
         where: 'user_id = ? AND is_active = 1 AND deleted_at IS NULL',
-        whereArgs: <Object?>[userId],
+        whereArgs: <Object?>[resolvedUserId],
       ))
           .map(RecurringItemModel.fromMap)
           .toList();
@@ -761,7 +806,7 @@ class BudgetRepository {
         final loanRows = await txn.query(
           'recurring_items',
           where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
-          whereArgs: <Object?>[leftoverFlexibleLoanId, userId],
+          whereArgs: <Object?>[leftoverFlexibleLoanId, resolvedUserId],
           limit: 1,
         );
         if (loanRows.isNotEmpty) {
@@ -775,7 +820,7 @@ class BudgetRepository {
       var savingsGoals = (await txn.query(
         'savings_goals',
         where: 'user_id = ? AND deleted_at IS NULL',
-        whereArgs: <Object?>[userId],
+        whereArgs: <Object?>[resolvedUserId],
         orderBy: 'sort_order ASC, updated_at ASC',
       ))
           .map(SavingsGoalModel.fromMap)
@@ -810,7 +855,7 @@ class BudgetRepository {
             );
             await txn.insert('savings_transactions', <String, Object?>{
               'id': _uuid.v4(),
-              'user_id': userId,
+              'user_id': resolvedUserId,
               'goal_id': targetGoal.id,
               'cycle_id': null,
               'tx_type': 'deficit_cover',
@@ -829,7 +874,7 @@ class BudgetRepository {
       final bucketItems = (await txn.query(
         'bucket_list_items',
         where: 'user_id = ? AND deleted_at IS NULL',
-        whereArgs: <Object?>[userId],
+        whereArgs: <Object?>[resolvedUserId],
         orderBy: 'priority ASC, updated_at ASC',
       ))
           .map(BucketListItemModel.fromMap)
@@ -857,7 +902,7 @@ class BudgetRepository {
 
       final cycle = PaydayCycleModel(
         id: newCycleId,
-        userId: userId,
+        userId: resolvedUserId,
         cycleLabel: cycleLabel.trim(),
         cadence: cadence,
         startDate: startDate,
@@ -882,7 +927,7 @@ class BudgetRepository {
 
       await txn.insert('income_entries', <String, Object?>{
         'id': _uuid.v4(),
-        'user_id': userId,
+        'user_id': resolvedUserId,
         'cycle_id': newCycleId,
         'title': cycle.cycleLabel,
         'source_type': 'salary',
@@ -902,7 +947,7 @@ class BudgetRepository {
       for (final item in allConfirmedItems) {
         await txn.insert('recurring_payments', <String, Object?>{
           'id': _uuid.v4(),
-          'user_id': userId,
+          'user_id': resolvedUserId,
           'cycle_id': newCycleId,
           'recurring_item_id': item.id,
           'amount_centavos': item.amountCentavos,
@@ -938,7 +983,7 @@ class BudgetRepository {
       for (final grant in plan.paydaySavingsAllocation.grants) {
         await txn.insert('savings_transactions', <String, Object?>{
           'id': _uuid.v4(),
-          'user_id': userId,
+          'user_id': resolvedUserId,
           'goal_id': grant.goalId,
           'cycle_id': newCycleId,
           'tx_type': 'payday_split',
@@ -965,7 +1010,7 @@ class BudgetRepository {
       for (final grant in plan.sweepSavingsAllocation.grants) {
         await txn.insert('savings_transactions', <String, Object?>{
           'id': _uuid.v4(),
-          'user_id': userId,
+          'user_id': resolvedUserId,
           'goal_id': grant.goalId,
           'cycle_id': newCycleId,
           'tx_type': 'sweep',
@@ -992,7 +1037,7 @@ class BudgetRepository {
       if (plan.paydaySavingsAllocation.unassignedSavingsCentavos > 0) {
         await txn.insert('savings_transactions', <String, Object?>{
           'id': _uuid.v4(),
-          'user_id': userId,
+          'user_id': resolvedUserId,
           'goal_id': null,
           'cycle_id': newCycleId,
           'tx_type': 'payday_split',
@@ -1010,7 +1055,7 @@ class BudgetRepository {
       if (plan.sweepSavingsAllocation.unassignedSavingsCentavos > 0) {
         await txn.insert('savings_transactions', <String, Object?>{
           'id': _uuid.v4(),
-          'user_id': userId,
+          'user_id': resolvedUserId,
           'goal_id': null,
           'cycle_id': newCycleId,
           'tx_type': 'sweep',
@@ -1033,7 +1078,7 @@ class BudgetRepository {
           cycleId: newCycleId,
           appliedAmountCentavos: plan.flexibleLoanPaydownCentavos,
           note: 'Cycle leftover chunk (${cycle.cycleLabel})',
-          userId: userId,
+          userId: resolvedUserId,
           nowIso: now,
         );
       }
@@ -1066,9 +1111,10 @@ class BudgetRepository {
     int? customWantsPct,
     int? customSavingsPct,
     String? targetFlexibleLoanId,
-    String userId = localOwnerUserId,
+    String? userId,
     String? nowIso,
   }) async {
+    final resolvedUserId = userId ?? defaultUserId;
     final db = await _db.open();
     final now = nowIso ?? TimeManila.nowManilaIso();
 
@@ -1076,7 +1122,7 @@ class BudgetRepository {
       final cycleRows = await txn.query(
         'payday_cycles',
         where: "id = ? AND user_id = ? AND status = 'active' AND deleted_at IS NULL",
-        whereArgs: <Object?>[cycleId, userId],
+        whereArgs: <Object?>[cycleId, resolvedUserId],
         limit: 1,
       );
       if (cycleRows.isEmpty) {
@@ -1094,7 +1140,7 @@ class BudgetRepository {
         final loanRows = await txn.query(
           'recurring_items',
           where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
-          whereArgs: <Object?>[targetFlexibleLoanId, userId],
+          whereArgs: <Object?>[targetFlexibleLoanId, resolvedUserId],
           limit: 1,
         );
         if (loanRows.isEmpty) {
@@ -1111,7 +1157,7 @@ class BudgetRepository {
       final savingsGoals = (await txn.query(
         'savings_goals',
         where: 'user_id = ? AND deleted_at IS NULL',
-        whereArgs: <Object?>[userId],
+        whereArgs: <Object?>[resolvedUserId],
         orderBy: 'sort_order ASC, updated_at ASC',
       ))
           .map(SavingsGoalModel.fromMap)
@@ -1120,7 +1166,7 @@ class BudgetRepository {
       final bucketItems = (await txn.query(
         'bucket_list_items',
         where: 'user_id = ? AND deleted_at IS NULL',
-        whereArgs: <Object?>[userId],
+        whereArgs: <Object?>[resolvedUserId],
         orderBy: 'priority ASC, updated_at ASC',
       ))
           .map(BucketListItemModel.fromMap)
@@ -1141,7 +1187,7 @@ class BudgetRepository {
 
       await txn.insert('income_entries', <String, Object?>{
         'id': _uuid.v4(),
-        'user_id': userId,
+        'user_id': resolvedUserId,
         'cycle_id': activeCycle.id,
         'title': title.trim(),
         'source_type': 'extra',
@@ -1163,7 +1209,7 @@ class BudgetRepository {
           cycleId: activeCycle.id,
           appliedAmountCentavos: plan.flexibleLoanDeltaCentavos,
           note: 'Extra income: ${title.trim()}',
-          userId: userId,
+          userId: resolvedUserId,
           nowIso: now,
         );
       }
@@ -1193,7 +1239,7 @@ class BudgetRepository {
       for (final grant in plan.savingsAllocation.grants) {
         await txn.insert('savings_transactions', <String, Object?>{
           'id': _uuid.v4(),
-          'user_id': userId,
+          'user_id': resolvedUserId,
           'goal_id': grant.goalId,
           'cycle_id': activeCycle.id,
           'tx_type': 'payday_split',
@@ -1220,7 +1266,7 @@ class BudgetRepository {
       if (plan.savingsAllocation.unassignedSavingsCentavos > 0) {
         await txn.insert('savings_transactions', <String, Object?>{
           'id': _uuid.v4(),
-          'user_id': userId,
+          'user_id': resolvedUserId,
           'goal_id': null,
           'cycle_id': activeCycle.id,
           'tx_type': 'payday_split',
@@ -1263,9 +1309,10 @@ class BudgetRepository {
     String? bucketListItemId,
     String? spentAtIso,
     String? learnKeyword,
-    String userId = localOwnerUserId,
+    String? userId,
     String? nowIso,
   }) async {
+    final uid = userId ?? defaultUserId;
     if (amountCentavos < 0) {
       throw ArgumentError.value(amountCentavos, 'amountCentavos');
     }
@@ -1276,7 +1323,7 @@ class BudgetRepository {
     return db.transaction((txn) async {
       final expense = ExpenseModel(
         id: _uuid.v4(),
-        userId: userId,
+        userId: uid,
         cycleId: cycleId,
         bucketListItemId: bucketListItemId,
         bucket: bucket,
@@ -1298,7 +1345,7 @@ class BudgetRepository {
             'sync_status': 'dirty',
           },
           where: 'id = ? AND user_id = ?',
-          whereArgs: <Object?>[bucketListItemId, userId],
+          whereArgs: <Object?>[bucketListItemId, uid],
         );
       }
 
@@ -1310,7 +1357,7 @@ class BudgetRepository {
           keyword: learnKeyword.trim().toLowerCase(),
           bucket: bucket,
           category: category.trim(),
-          userId: userId,
+          userId: uid,
           nowIso: now,
         );
       }
@@ -1322,9 +1369,10 @@ class BudgetRepository {
   /// Soft-deletes an expense while preserving it for sync and 1-tap Undo.
   Future<void> softDeleteExpense(
     String expenseId, {
-    String userId = localOwnerUserId,
+    String? userId,
     String? nowIso,
   }) async {
+    final uid = userId ?? defaultUserId;
     final db = await _db.open();
     final now = nowIso ?? TimeManila.nowManilaIso();
     await db.update(
@@ -1335,16 +1383,17 @@ class BudgetRepository {
         'sync_status': 'dirty',
       },
       where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
-      whereArgs: <Object?>[expenseId, userId],
+      whereArgs: <Object?>[expenseId, uid],
     );
   }
 
   /// Restores a previously soft-deleted expense (e.g. Undo SnackBar).
   Future<void> restoreExpense(
     String expenseId, {
-    String userId = localOwnerUserId,
+    String? userId,
     String? nowIso,
   }) async {
+    final uid = userId ?? defaultUserId;
     final db = await _db.open();
     final now = nowIso ?? TimeManila.nowManilaIso();
     await db.update(
@@ -1355,22 +1404,23 @@ class BudgetRepository {
         'sync_status': 'dirty',
       },
       where: 'id = ? AND user_id = ?',
-      whereArgs: <Object?>[expenseId, userId],
+      whereArgs: <Object?>[expenseId, uid],
     );
   }
 
   /// Returns IDs of recurring items already marked paid inside [cycleId].
   Future<Set<String>> listPaidRecurringItemIdsForCycle(
     String cycleId, {
-    String userId = localOwnerUserId,
+    String? userId,
   }) async {
+    final uid = userId ?? defaultUserId;
     final db = await _db.open();
     final rows = await db.query(
       'recurring_payments',
       columns: <String>['recurring_item_id'],
       where:
           "user_id = ? AND cycle_id = ? AND status = 'paid' AND deleted_at IS NULL",
-      whereArgs: <Object?>[userId, cycleId],
+      whereArgs: <Object?>[uid, cycleId],
     );
     return rows.map((r) => r['recurring_item_id']! as String).toSet();
   }
@@ -1382,9 +1432,10 @@ class BudgetRepository {
   Future<bool> markRecurringItemPaidInCycle({
     required String cycleId,
     required RecurringItemModel item,
-    String userId = localOwnerUserId,
+    String? userId,
     String? nowIso,
   }) async {
+    final uid = userId ?? defaultUserId;
     final db = await _db.open();
     final now = nowIso ?? TimeManila.nowManilaIso();
 
@@ -1394,7 +1445,7 @@ class BudgetRepository {
         columns: <String>['id'],
         where:
             "user_id = ? AND cycle_id = ? AND recurring_item_id = ? AND status = 'paid' AND deleted_at IS NULL",
-        whereArgs: <Object?>[userId, cycleId, item.id],
+        whereArgs: <Object?>[uid, cycleId, item.id],
         limit: 1,
       );
       if (existing.isNotEmpty) {
@@ -1403,7 +1454,7 @@ class BudgetRepository {
 
       await txn.insert('recurring_payments', <String, Object?>{
         'id': _uuid.v4(),
-        'user_id': userId,
+        'user_id': uid,
         'cycle_id': cycleId,
         'recurring_item_id': item.id,
         'amount_centavos': item.amountCentavos,
@@ -1433,7 +1484,7 @@ class BudgetRepository {
           'sync_status': 'dirty',
         },
         where: 'id = ? AND user_id = ?',
-        whereArgs: <Object?>[item.id, userId],
+        whereArgs: <Object?>[item.id, uid],
       );
       return paidOffNow;
     });
@@ -1448,9 +1499,10 @@ class BudgetRepository {
     required FlexibleLoanPaymentSource source,
     String? sourceSavingsGoalId,
     String? note,
-    String userId = localOwnerUserId,
+    String? userId,
     String? nowIso,
   }) async {
+    final uid = userId ?? defaultUserId;
     if (amountCentavos <= 0) {
       throw ArgumentError.value(
         amountCentavos,
@@ -1466,7 +1518,7 @@ class BudgetRepository {
       final loanRows = await txn.query(
         'recurring_items',
         where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
-        whereArgs: <Object?>[loanId, userId],
+        whereArgs: <Object?>[loanId, uid],
         limit: 1,
       );
       if (loanRows.isEmpty) {
@@ -1497,7 +1549,7 @@ class BudgetRepository {
         case FlexibleLoanPaymentSource.funMoney:
           await txn.insert('expenses', <String, Object?>{
             'id': _uuid.v4(),
-            'user_id': userId,
+            'user_id': uid,
             'cycle_id': cycleId,
             'bucket_list_item_id': null,
             'bucket': ExpenseBucket.funMoney.dbValue,
@@ -1519,7 +1571,7 @@ class BudgetRepository {
           final goalRows = await txn.query(
             'savings_goals',
             where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
-            whereArgs: <Object?>[sourceSavingsGoalId, userId],
+            whereArgs: <Object?>[sourceSavingsGoalId, uid],
             limit: 1,
           );
           if (goalRows.isEmpty) {
@@ -1534,7 +1586,7 @@ class BudgetRepository {
           final newGoalBalance = goal.currentCentavos - appliedAmount;
           await txn.insert('savings_transactions', <String, Object?>{
             'id': _uuid.v4(),
-            'user_id': userId,
+            'user_id': uid,
             'goal_id': goal.id,
             'cycle_id': cycleId,
             'tx_type': 'withdrawal',
@@ -1554,7 +1606,7 @@ class BudgetRepository {
               'sync_status': 'dirty',
             },
             where: 'id = ? AND user_id = ?',
-            whereArgs: <Object?>[goal.id, userId],
+            whereArgs: <Object?>[goal.id, uid],
           );
       }
 
@@ -1569,7 +1621,7 @@ class BudgetRepository {
               FlexibleLoanPaymentSource.funMoney => 'From Fun money',
               FlexibleLoanPaymentSource.savingsGoal => 'From Savings',
             },
-        userId: userId,
+        userId: uid,
         nowIso: now,
       );
     });
@@ -1634,9 +1686,10 @@ class BudgetRepository {
   /// Computes live Start-of-Day Daily Spendable for the active cycle.
   Future<DailySpendableSnapshot?> getDailySpendableSnapshot({
     String? todayYmd,
-    String userId = localOwnerUserId,
+    String? userId,
   }) async {
-    final activeCycle = await getActiveCycle(userId: userId);
+    final uid = userId ?? defaultUserId;
+    final activeCycle = await getActiveCycle(userId: uid);
     if (activeCycle == null) {
       return null;
     }
@@ -1652,7 +1705,7 @@ class BudgetRepository {
             WHERE user_id = ? AND cycle_id = ? AND bucket = 'needs'
               AND deleted_at IS NULL AND substr(spent_at, 1, 10) < ?
             ''',
-            <Object?>[userId, activeCycle.id, resolvedTodayYmd],
+            <Object?>[uid, activeCycle.id, resolvedTodayYmd],
           ),
         ) ??
         0;
@@ -1665,7 +1718,7 @@ class BudgetRepository {
             WHERE user_id = ? AND cycle_id = ? AND bucket = 'needs'
               AND deleted_at IS NULL AND substr(spent_at, 1, 10) = ?
             ''',
-            <Object?>[userId, activeCycle.id, resolvedTodayYmd],
+            <Object?>[uid, activeCycle.id, resolvedTodayYmd],
           ),
         ) ??
         0;
@@ -1678,7 +1731,7 @@ class BudgetRepository {
             WHERE user_id = ? AND cycle_id = ? AND bucket = 'fun_money'
               AND deleted_at IS NULL
             ''',
-            <Object?>[userId, activeCycle.id],
+            <Object?>[uid, activeCycle.id],
           ),
         ) ??
         0;
