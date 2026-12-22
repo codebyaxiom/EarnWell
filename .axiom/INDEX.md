@@ -4,6 +4,7 @@
 
 | When You Are Working On... | Read This Local File |
 | :--- | :--- |
+| **Exploring codebase structure, call chains, or PR blast radius (NEVER read raw `.graphify/graph.json`)** | Run `graphify summary --graph .graphify/graph.json` or `graphify query "<terms>" --budget 1500` |
 | **Project vision, DB schema, endpoints, current phase, or roadmap** | `.axiom/docs/PROJECT_SPEC.md` |
 | **Past bugs, deployment gotchas, or fixes for this stack** | `.axiom/docs/STACK_LESSONS.md` |
 | When hardening LLM prompts, AI agents, RAG pipelines, or MCP tool integrations against attacks | `.axiom/docs/AI & Agent Red-Teaming Security Toolkit.md` |
@@ -14,6 +15,7 @@
 | When designing architecture, data models, testing, debugging, or deployment flows | `.axiom/docs/From Vibe Coder to Software Engineer - The 8 Core Fundamentals.md` |
 | When creating or styling React/Flutter views, dark mode palettes, typography, or buttons | `.axiom/docs/Frontend Design & UI Architecture Skill.md` |
 | When setting up branches, commits, pull/push workflows, or release tags | `.axiom/docs/Git & GitHub Deployment Guide.md` |
+| When exploring an unfamiliar codebase, tracing call chains, reviewing PR blast radius, or cutting token usage with .graphify/graph.json | `.axiom/docs/Graphify Codebase Knowledge Graph & Token Conservation Guide.md` |
 | When selecting frameworks, local databases, or tuning builds for 8GB RAM laptops | `.axiom/docs/Hardware & Tech Stack Strategy.md` |
 | When adding button feedback, animations, toasts, drawers, pull-to-refresh, or modals | `.axiom/docs/Micro-Interactions & Motion Design Standards (The 6 Alive Motions).md` |
 | When configuring or debugging local OmniRoute LLM gateway aliases on port 20128 | `.axiom/docs/OmniRoute Architecture & Developer Field Guide.md` |
@@ -30,7 +32,7 @@
 
 ---
 
-- **Profile:** `mobile` | **Bundled:** 21 playbooks | **Synced:** 2026-12-20 19:56
+- **Profile:** `mobile` | **Bundled:** 22 playbooks | **Synced:** 2026-12-22 21:18
 - **Refresh after adding new TikTok/Obsidian notes:**
 ```powershell
 powershell -ExecutionPolicy Bypass -File "D:\Axiom_Vault\03 Resources\init_project_anchor.ps1" -ProjectPath "D:\Projects\mobile_projects\EarnWell" -SpecName "EarnWell" -Profile mobile -RefreshDocs

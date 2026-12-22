@@ -19,6 +19,11 @@ All Obsidian playbooks and stack lessons relevant to this project are ALREADY bu
 - **How to read:** Open `.axiom/INDEX.md` (tiny subtask lookup table) and read **ONLY the 1 to 2 matching `.md` files** inside `.axiom/docs/`.
 - **Refresh after new vault tips:** Run `powershell -ExecutionPolicy Bypass -File "D:\Axiom_Vault\03 Resources\init_project_anchor.ps1" -ProjectPath "." -SpecName "EarnWell" -Profile mobile -RefreshDocs`.
 
+### Graph-First Codebase Navigation (Token Saver)
+- When `.graphify/graph.json` exists, run `graphify summary --graph .graphify/graph.json` -> `graphify query "<terms>" --budget 1500` (or `path`/`explain`/`minimal-context`) before broad scans, then read only cited `source_file` lines.
+- **NEVER read raw `.graphify/graph.json` directly.** Refresh strictly with zero-LLM `graphify update --no-description --no-label .` (auto-refreshed via git post-commit hook; no `graphify watch` daemons).
+- Flutter/Dart: Graphify covers `backend/` and `android/`; use targeted grep/line reads for `mobile/lib/*.dart`.
+
 ---
 
 ## 3. Core Engineering Discipline (5-Phase Playbook)

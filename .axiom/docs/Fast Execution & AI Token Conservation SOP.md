@@ -88,8 +88,11 @@ Get-Process | Where-Object { $_.Name -match 'python|node|rtk' }
 ### Rule 8: Curated Skill Hygiene ("Stop Installing Every Skill")
 Never install bloated 100+ skill packs indiscriminately (they bloat system prompts and slow every agent turn). Add **one vetted skill at a time** and keep a lean, curated set organized across focused domains: **Code**, **Research**, **Tokens**, **Design**, and **Writing & Video**.
 
-### Rule 9: One Home Per Fact & Index-First Routing
-Never dump an entire vault into chat (degrades accuracy and wastes quota). Enforce *"One home per fact"* so routing (`VAULT_MAP.md`, `.axiom/INDEX.md`), history (`Vault Changelog.md`), and playbooks (`03 Resources/`) never absorb each other. Query the index or graph (`graphify`, `INDEX.md`) before reading raw corpus files.
+### Rule 9: One Home Per Fact & Graph-First / Index-First Routing
+Never dump an entire vault or raw codebase into chat (degrades accuracy and wastes quota). Enforce *"One home per fact"* so routing (`VAULT_MAP.md`, `.axiom/INDEX.md`), history (`Vault Changelog.md`), and playbooks (`03 Resources/`) never absorb each other.
+* **Vault docs:** Check `VAULT_MAP.md` or `.axiom/INDEX.md` first and open only 1-2 matching `.md` files.
+* **Codebases (Graph-First Ladder):** When `.graphify/graph.json` exists, run `graphify summary --graph .graphify/graph.json` -> `graphify query "<terms>" --budget 1500` -> `graphify path`/`explain` -> `minimal-context`/`review-analysis` -> targeted `StartLine`/`EndLine` reads of cited `source_file` lines. **NEVER read raw `.graphify/graph.json` directly** (e.g., `Budget_PH` is 554 KB / ~140k tokens).
+* **Full Reference:** [[03 Resources/Graphify Codebase Knowledge Graph & Token Conservation Guide|Graphify Codebase Knowledge Graph & Token Conservation Guide]].
 
 ---
 
@@ -104,6 +107,7 @@ Never dump an entire vault into chat (degrades accuracy and wastes quota). Enfor
 │ Claude Code Mode        │ Edit automatically  OR  Plan      │
 │ Effort Budget           │ Medium (Default)                  │
 │ Token Compression       │ RTK + Caveman (Active)            │
+│ Codebase Navigation     │ Graphify AST + query --budget 1500│
 │ Sensitive Vault Defense │ D:\Axiom_Vault\.claudeignore     │
 └─────────────────────────┴───────────────────────────────────┘
 ```
