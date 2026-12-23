@@ -232,6 +232,11 @@ class AllocateScreen extends StatelessWidget {
                   );
                 }
               },
+              onEdit: () => showAddRecurringItemSheet(
+                context,
+                controller,
+                initialItem: item,
+              ),
               onDelete: () => controller.deleteRecurringItem(item.id),
             ),
         const SizedBox(height: 20),
@@ -320,6 +325,11 @@ class AllocateScreen extends StatelessWidget {
                   item.remainingBalanceCentavos > 0,
               onPayChunk: () =>
                   showFlexibleLoanChunkSheet(context, controller, item),
+              onEdit: () => showAddRecurringItemSheet(
+                context,
+                controller,
+                initialItem: item,
+              ),
               onDelete: () => controller.deleteRecurringItem(item.id),
             ),
         const SizedBox(height: 20),
@@ -358,6 +368,11 @@ class AllocateScreen extends StatelessWidget {
               isPaidInCycle: controller.paidRecurringIdsInCycle.contains(item.id),
               canMarkPaid: false,
               onMarkPaid: null,
+              onEdit: () => showAddRecurringItemSheet(
+                context,
+                controller,
+                initialItem: item,
+              ),
               onDelete: () => controller.deleteRecurringItem(item.id),
             ),
         ],
@@ -420,6 +435,7 @@ class _RecurringItemCard extends StatelessWidget {
     required this.isPaidInCycle,
     required this.canMarkPaid,
     required this.onMarkPaid,
+    required this.onEdit,
     required this.onDelete,
   });
 
@@ -429,6 +445,7 @@ class _RecurringItemCard extends StatelessWidget {
   final bool isPaidInCycle;
   final bool canMarkPaid;
   final VoidCallback? onMarkPaid;
+  final VoidCallback onEdit;
   final VoidCallback onDelete;
 
   @override
@@ -505,7 +522,15 @@ class _RecurringItemCard extends StatelessWidget {
                 ),
               ],
               IconButton(
+                key: Key('edit-recurring-${item.id}'),
+                tooltip: 'Edit item',
+                visualDensity: VisualDensity.compact,
+                onPressed: onEdit,
+                icon: const Icon(Icons.edit_outlined, size: 18),
+              ),
+              IconButton(
                 tooltip: 'Delete recurring item',
+                visualDensity: VisualDensity.compact,
                 onPressed: onDelete,
                 icon: const Icon(Icons.delete_outline_rounded, size: 18),
               ),
@@ -524,6 +549,7 @@ class _FlexibleLoanCard extends StatelessWidget {
     required this.hideAmounts,
     required this.canPayChunk,
     required this.onPayChunk,
+    required this.onEdit,
     required this.onDelete,
   });
 
@@ -532,6 +558,7 @@ class _FlexibleLoanCard extends StatelessWidget {
   final bool hideAmounts;
   final bool canPayChunk;
   final VoidCallback onPayChunk;
+  final VoidCallback onEdit;
   final VoidCallback onDelete;
 
   @override
@@ -583,7 +610,15 @@ class _FlexibleLoanCard extends StatelessWidget {
                       child: const Text('+ Pay chunk'),
                     ),
                   IconButton(
+                    key: Key('edit-recurring-${item.id}'),
+                    tooltip: 'Edit item',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: onEdit,
+                    icon: const Icon(Icons.edit_outlined, size: 18),
+                  ),
+                  IconButton(
                     tooltip: 'Delete flexible loan',
+                    visualDensity: VisualDensity.compact,
                     onPressed: onDelete,
                     icon: const Icon(Icons.delete_outline_rounded, size: 18),
                   ),

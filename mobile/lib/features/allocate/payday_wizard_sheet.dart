@@ -61,11 +61,13 @@ Future<void> showExtraIncomeSheet(
   );
 }
 
-/// Opens the sheet to add a Manual Bill, Manual Loan, or Payslip Deduction.
+/// Opens the sheet to add or edit a Manual Bill, Manual Loan, Flexible Loan,
+/// or Payslip Deduction.
 Future<void> showAddRecurringItemSheet(
   BuildContext context,
-  EarnWellController controller,
-) async {
+  EarnWellController controller, {
+  RecurringItemModel? initialItem,
+}) async {
   final messenger = ScaffoldMessenger.of(context);
   await showModalBottomSheet<void>(
     context: context,
@@ -73,6 +75,7 @@ Future<void> showAddRecurringItemSheet(
     builder: (_) => _AddRecurringItemSheet(
       controller: controller,
       parentMessenger: messenger,
+      initialItem: initialItem,
     ),
   );
 }
@@ -1080,10 +1083,12 @@ class _AddRecurringItemSheet extends StatefulWidget {
   const _AddRecurringItemSheet({
     required this.controller,
     required this.parentMessenger,
+    this.initialItem,
   });
 
   final EarnWellController controller;
   final ScaffoldMessengerState parentMessenger;
+  final RecurringItemModel? initialItem;
 
   @override
   State<_AddRecurringItemSheet> createState() => _AddRecurringItemSheetState();
@@ -1105,6 +1110,45 @@ class _AddRecurringItemSheetState extends State<_AddRecurringItemSheet> {
   BillingFrequency _billingFrequency = BillingFrequency.monthly;
   bool _isSaving = false;
   String? _error;
+
+  bool get _isEditing => widget.initialItem != null;
+
+  String _formatCentavosForInput(int centavos) {
+    if (centavos % 100 == 0) {
+      return (centavos ~/ 100).toString();
+    }
+    return (centavos / 100).toStringAsFixed(2);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final item = widget.initialItem;
+    if (item != null) {
+      _type = item.itemType;
+      _billingFrequency = item.billingFrequency == BillingFrequency.flexible
+          ? BillingFrequency.monthly
+          : item.billingFrequency;
+      _nameController.text = item.name;
+      if (item.isFlexibleLoan) {
+        if (item.principalCentavos != null) {
+          _principalController.text =
+              _formatCentavosForInput(item.principalCentavos!);
+        }
+        _paidCentavosController.text =
+            _formatCentavosForInput(item.paidCentavos);
+      } else {
+        _amountController.text = _formatCentavosForInput(item.amountCentavos);
+        if (item.dueDay != null) {
+          _dueDayController.text = item.dueDay.toString();
+        }
+        if (item.totalInstallments != null) {
+          _totalInstallmentsController.text = item.totalInstallments.toString();
+        }
+        _paidInstallmentsController.text = item.paidInstallments.toString();
+      }
+    }
+  }
 
   @override
   void dispose() {
@@ -1151,19 +1195,27 @@ class _AddRecurringItemSheetState extends State<_AddRecurringItemSheet> {
       });
       try {
         await widget.controller.saveRecurringItem(
+          id: widget.initialItem?.id,
           name: name,
           itemType: RecurringItemType.flexibleLoan,
           amountCentavos: 0,
           billingFrequency: BillingFrequency.flexible,
           principalCentavos: principal,
           paidCentavos: paidSoFar,
+          priority: widget.initialItem?.priority ?? 1,
         );
         if (mounted) {
           Navigator.of(context).pop();
         }
         widget.parentMessenger.clearSnackBars();
         widget.parentMessenger.showSnackBar(
-          SnackBar(content: Text('Saved flexible loan "$name".')),
+          SnackBar(
+            content: Text(
+              _isEditing
+                  ? 'Updated "$name".'
+                  : 'Saved flexible loan "$name".',
+            ),
+          ),
         );
       } finally {
         if (mounted) {
@@ -1191,7 +1243,7 @@ class _AddRecurringItemSheetState extends State<_AddRecurringItemSheet> {
     }
 
     int? totalInstallments;
-    var paidInstallments = 0;
+    var paidInstallments = widget.initialItem?.paidInstallments ?? 0;
     if (_type != RecurringItemType.manualBill &&
         _totalInstallmentsController.text.trim().isNotEmpty) {
       totalInstallments =
@@ -1215,6 +1267,7 @@ class _AddRecurringItemSheetState extends State<_AddRecurringItemSheet> {
 
     try {
       await widget.controller.saveRecurringItem(
+        id: widget.initialItem?.id,
         name: name,
         itemType: _type,
         amountCentavos: amount,
@@ -1224,13 +1277,20 @@ class _AddRecurringItemSheetState extends State<_AddRecurringItemSheet> {
         billingFrequency: _type == RecurringItemType.salaryDeduction
             ? BillingFrequency.perPayday
             : _billingFrequency,
+        priority: widget.initialItem?.priority ?? 1,
       );
       if (mounted) {
         Navigator.of(context).pop();
       }
       widget.parentMessenger.clearSnackBars();
       widget.parentMessenger.showSnackBar(
-        SnackBar(content: Text('Saved recurring item "$name".')),
+        SnackBar(
+          content: Text(
+            _isEditing
+                ? 'Updated "$name".'
+                : 'Saved recurring item "$name".',
+          ),
+        ),
       );
     } finally {
       if (mounted) {
@@ -1260,7 +1320,9 @@ class _AddRecurringItemSheetState extends State<_AddRecurringItemSheet> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             Text(
-              'Add bill, loan, or deduction',
+              _isEditing
+                  ? 'Edit bill, loan, or deduction'
+                  : 'Add bill, loan, or deduction',
               style: theme.textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w700,
               ),
@@ -1449,7 +1511,11 @@ class _AddRecurringItemSheetState extends State<_AddRecurringItemSheet> {
                 onPressed: _isSaving ? null : _submit,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 14),
-                  child: Text(_isSaving ? 'Saving...' : 'Save item'),
+                  child: Text(
+                    _isSaving
+                        ? 'Saving...'
+                        : (_isEditing ? 'Save changes' : 'Save item'),
+                  ),
                 ),
               ),
             ),

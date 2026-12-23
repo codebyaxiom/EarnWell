@@ -166,9 +166,11 @@ class BudgetRepository {
     final isFlexible = itemType == RecurringItemType.flexibleLoan;
     final resolvedFrequency = billingFrequency ??
         (isFlexible ? BillingFrequency.flexible : BillingFrequency.monthly);
-    final resolvedPaidOff = isFlexible &&
-        principalCentavos != null &&
-        paidCentavos >= principalCentavos;
+    final resolvedPaidOff = isFlexible
+        ? (principalCentavos != null && paidCentavos >= principalCentavos)
+        : (totalInstallments != null && paidInstallments >= totalInstallments);
+    final resolvedActive = resolvedPaidOff ? false : isActive;
+    final now = nowIso ?? TimeManila.nowManilaIso();
     final item = RecurringItemModel(
       id: id ?? _uuid.v4(),
       userId: uid,
@@ -178,20 +180,45 @@ class BudgetRepository {
       dueDay: isFlexible ? null : dueDay,
       totalInstallments: isFlexible ? null : totalInstallments,
       paidInstallments: paidInstallments,
-      isActive: resolvedPaidOff ? false : isActive,
+      isActive: resolvedActive,
       billingFrequency: resolvedFrequency,
-      principalCentavos: principalCentavos,
-      paidCentavos: paidCentavos,
+      principalCentavos: isFlexible ? principalCentavos : null,
+      paidCentavos: isFlexible ? paidCentavos : 0,
       priority: priority,
-      updatedAt: nowIso ?? TimeManila.nowManilaIso(),
+      updatedAt: now,
       syncStatus: 'dirty',
     );
 
-    await db.insert(
-      'recurring_items',
-      item.toMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    if (id != null) {
+      // Use explicit UPDATE instead of INSERT OR REPLACE so child rows in
+      // `recurring_payments` are never wiped by `ON DELETE CASCADE`.
+      final updated = await db.update(
+        'recurring_items',
+        <String, Object?>{
+          'name': item.name,
+          'item_type': item.itemType.dbValue,
+          'amount_centavos': item.amountCentavos,
+          'due_day': item.dueDay,
+          'total_installments': item.totalInstallments,
+          'paid_installments': item.paidInstallments,
+          'is_active': item.isActive ? 1 : 0,
+          'billing_frequency': item.billingFrequency.dbValue,
+          'principal_centavos': item.principalCentavos,
+          'paid_centavos': item.paidCentavos,
+          'priority': item.priority,
+          'updated_at': item.updatedAt,
+          'deleted_at': null,
+          'sync_status': 'dirty',
+        },
+        where: 'id = ? AND user_id = ?',
+        whereArgs: <Object?>[id, uid],
+      );
+      if (updated > 0) {
+        return item;
+      }
+    }
+
+    await db.insert('recurring_items', item.toMap());
     return item;
   }
 
