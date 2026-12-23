@@ -52,6 +52,11 @@ void main() {
         priority: 1,
       );
 
+      // Starter goals default to manual-only (OFF); opt in to test automatic payday splitting.
+      for (final g in await repo.listSavingsGoals()) {
+        await repo.toggleSavingsGoal(g.id, isActive: true);
+      }
+
       // 2. Start Cycle 1: PHP 20,000 Net Pay -> 8,000 manual loan -> 12,000 50/30/20.
       final start1 = await repo.startPaydayCycle(
         cycleLabel: 'Dec 15 Cutoff',
@@ -196,6 +201,11 @@ void main() {
         amountCentavos: 0,
         principalCentavos: 500000, // PHP 5,000 owed
       );
+
+      // Starter goals default to manual-only (OFF); opt in to test automatic payday splitting.
+      for (final g in await repo.listSavingsGoals()) {
+        await repo.toggleSavingsGoal(g.id, isActive: true);
+      }
 
       final start1 = await repo.startPaydayCycle(
         cycleLabel: 'Dec 15 Cutoff',

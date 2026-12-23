@@ -106,7 +106,7 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
   int _needsPct = 50;
   int _wantsPct = 30;
   int _savingsPct = 20;
-  int _funWantsPct = 50;
+  int _funWantsPct = 100;
 
   late LeftoverStrategy _leftoverStrategy;
   String? _selectedLeftoverLoanId;
@@ -127,7 +127,7 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
     _needsPct = cycle?.needsPct ?? 50;
     _wantsPct = cycle?.wantsPct ?? 30;
     _savingsPct = cycle?.savingsPct ?? 20;
-    _funWantsPct = cycle?.funWantsPct ?? 50;
+    _funWantsPct = 100;
     if (cycle != null && cycle.netIncomeCentavos > 0) {
       _netController.text = (cycle.netIncomeCentavos ~/ 100).toString();
     }
@@ -673,11 +673,13 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
             const SizedBox(height: 6),
             Wrap(
               spacing: 8,
+              runSpacing: 6,
               children: <Widget>[
                 ChoiceChip(
-                  label: const Text('50 / 50'),
-                  selected: _funWantsPct == 50,
-                  onSelected: (_) => setState(() => _funWantsPct = 50),
+                  key: const Key('payday-wants-100'),
+                  label: const Text('100 / 0 (Manual)'),
+                  selected: _funWantsPct == 100,
+                  onSelected: (_) => setState(() => _funWantsPct = 100),
                 ),
                 ChoiceChip(
                   label: const Text('70 / 30'),
@@ -685,9 +687,10 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
                   onSelected: (_) => setState(() => _funWantsPct = 70),
                 ),
                 ChoiceChip(
-                  label: const Text('30 / 70'),
-                  selected: _funWantsPct == 30,
-                  onSelected: (_) => setState(() => _funWantsPct = 30),
+                  key: const Key('payday-wants-50'),
+                  label: const Text('50 / 50'),
+                  selected: _funWantsPct == 50,
+                  onSelected: (_) => setState(() => _funWantsPct = 50),
                 ),
               ],
             ),

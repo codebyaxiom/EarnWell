@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import '../models/budget_models.dart';
 
 /// Aggregated spending totals for a single expense category.
@@ -32,6 +34,7 @@ class CycleComparisonSummary {
     required this.bucketBudgetCentavos,
     required this.bucketSpentCentavos,
     required this.savingsBudgetCentavos,
+    required this.actualSavedCentavos,
     required this.totalSpentCentavos,
     required this.savingsRatePct,
   });
@@ -50,6 +53,7 @@ class CycleComparisonSummary {
   final int bucketBudgetCentavos;
   final int bucketSpentCentavos;
   final int savingsBudgetCentavos;
+  final int actualSavedCentavos;
   final int totalSpentCentavos;
   final int savingsRatePct;
 
@@ -81,6 +85,7 @@ abstract final class InsightsCalculator {
     String? selectedCycleId,
     required List<SavingsGoalModel> savingsGoals,
     required List<RecurringItemModel> flexibleLoans,
+    List<SavingsTransactionModel>? savingsTransactions,
   }) {
     final activeCycles = cycles
         .where((c) => c.deletedAt == null)
@@ -90,6 +95,56 @@ abstract final class InsightsCalculator {
         if (byStart != 0) return byStart;
         return b.updatedAt.compareTo(a.updatedAt);
       });
+
+    final totalSaved = savingsGoals
+        .where((g) => g.deletedAt == null)
+        .fold<int>(0, (sum, g) => sum + g.currentCentavos);
+
+    final knownCycleIds = activeCycles.map((c) => c.id).toSet();
+    final fallbackCycleId = activeCycles.isEmpty
+        ? null
+        : activeCycles
+            .firstWhere(
+              (c) => c.status == 'active',
+              orElse: () => activeCycles.first,
+            )
+            .id;
+
+    final netSavedByCycleId = <String, int>{};
+    if (savingsTransactions != null) {
+      for (final tx in savingsTransactions) {
+        if (tx.deletedAt != null || tx.goalId == null) {
+          continue;
+        }
+        String? targetCycleId;
+        if (tx.cycleId != null && knownCycleIds.contains(tx.cycleId)) {
+          targetCycleId = tx.cycleId;
+        } else {
+          final txYmd =
+              tx.txDate.length >= 10 ? tx.txDate.substring(0, 10) : '';
+          if (txYmd.isNotEmpty) {
+            for (final c in activeCycles) {
+              if (txYmd.compareTo(c.startDate) >= 0 &&
+                  txYmd.compareTo(c.nextPaydayDate) < 0) {
+                targetCycleId = c.id;
+                break;
+              }
+            }
+          }
+          targetCycleId ??= fallbackCycleId;
+        }
+        if (targetCycleId == null) {
+          continue;
+        }
+        final delta = switch (tx.txType) {
+          'payday_split' || 'sweep' || 'manual_deposit' => tx.amountCentavos,
+          'withdrawal' || 'deficit_cover' => -tx.amountCentavos,
+          _ => 0,
+        };
+        netSavedByCycleId[targetCycleId] =
+            (netSavedByCycleId[targetCycleId] ?? 0) + delta;
+      }
+    }
 
     final summaries = activeCycles.map((cycle) {
       final cycleExpenses = (expensesByCycleId[cycle.id] ?? const <ExpenseModel>[])
@@ -111,9 +166,18 @@ abstract final class InsightsCalculator {
       }
 
       final totalSpent = needsSpent + funSpent + bucketSpent;
+      int actualSaved;
+      if (savingsTransactions != null) {
+        actualSaved = max(0, netSavedByCycleId[cycle.id] ?? 0);
+        if (totalSaved == 0 && cycle.status == 'active') {
+          actualSaved = 0;
+        }
+      } else {
+        actualSaved = totalSaved == 0 ? 0 : cycle.savingsBudgetCentavos;
+      }
+
       final savingsRate = cycle.netIncomeCentavos > 0
-          ? ((cycle.savingsBudgetCentavos * 100) ~/ cycle.netIncomeCentavos)
-              .clamp(0, 100)
+          ? ((actualSaved * 100) ~/ cycle.netIncomeCentavos).clamp(0, 100)
           : 0;
 
       return CycleComparisonSummary(
@@ -131,6 +195,7 @@ abstract final class InsightsCalculator {
         bucketBudgetCentavos: cycle.bucketBudgetCentavos,
         bucketSpentCentavos: bucketSpent,
         savingsBudgetCentavos: cycle.savingsBudgetCentavos,
+        actualSavedCentavos: actualSaved,
         totalSpentCentavos: totalSpent,
         savingsRatePct: savingsRate,
       );
@@ -192,9 +257,6 @@ abstract final class InsightsCalculator {
       }
     }
 
-    final totalSaved = savingsGoals
-        .where((g) => g.deletedAt == null)
-        .fold<int>(0, (sum, g) => sum + g.currentCentavos);
     final totalFlexibleDebt = flexibleLoans
         .where((l) => l.deletedAt == null && l.isFlexibleLoan && l.isActive)
         .fold<int>(0, (sum, l) => sum + l.remainingBalanceCentavos);

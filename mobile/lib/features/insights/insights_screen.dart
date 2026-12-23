@@ -175,13 +175,13 @@ class InsightsScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 12),
                   _BudgetProgressBar(
-                    label: 'Savings set aside',
-                    actualCentavos: selected.savingsBudgetCentavos,
+                    label: 'Savings saved',
+                    actualCentavos: selected.actualSavedCentavos,
                     budgetCentavos: selected.savingsBudgetCentavos,
                     currencyCode: currency,
                     hideAmounts: hide,
                     baseColor: EarnWellColors.emerald,
-                    isAllocationOnly: true,
+                    highlightOverAsNegative: false,
                   ),
                 ],
               ),
@@ -266,7 +266,7 @@ class InsightsScreen extends StatelessWidget {
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
-                                    'Spent: ${CurrencyFormatter.formatCentavos(item.totalSpentCentavos, currencyCode: currency, hideAmounts: hide)} · Saved: ${CurrencyFormatter.formatCentavos(item.savingsBudgetCentavos, currencyCode: currency, hideAmounts: hide)}',
+                                    'Spent: ${CurrencyFormatter.formatCentavos(item.totalSpentCentavos, currencyCode: currency, hideAmounts: hide)} · Saved: ${CurrencyFormatter.formatCentavos(item.actualSavedCentavos, currencyCode: currency, hideAmounts: hide)}',
                                     style: theme.textTheme.bodySmall?.copyWith(
                                       color: theme.colorScheme.onSurfaceVariant,
                                     ),
@@ -361,7 +361,7 @@ class _BudgetProgressBar extends StatelessWidget {
     required this.currencyCode,
     required this.hideAmounts,
     required this.baseColor,
-    this.isAllocationOnly = false,
+    this.highlightOverAsNegative = true,
   });
 
   final String label;
@@ -370,24 +370,19 @@ class _BudgetProgressBar extends StatelessWidget {
   final String currencyCode;
   final bool hideAmounts;
   final Color baseColor;
-  final bool isAllocationOnly;
+  final bool highlightOverAsNegative;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isOver = !isAllocationOnly && actualCentavos > budgetCentavos;
+    final isOver = highlightOverAsNegative && actualCentavos > budgetCentavos;
     final progress = budgetCentavos > 0
         ? (actualCentavos / budgetCentavos).clamp(0.0, 1.0)
         : (actualCentavos > 0 ? 1.0 : 0.0);
     final barColor = isOver ? EarnWellColors.rose : baseColor;
 
-    final valueText = isAllocationOnly
-        ? CurrencyFormatter.formatCentavos(
-            actualCentavos,
-            currencyCode: currencyCode,
-            hideAmounts: hideAmounts,
-          )
-        : '${CurrencyFormatter.formatCentavos(actualCentavos, currencyCode: currencyCode, hideAmounts: hideAmounts)} / ${CurrencyFormatter.formatCentavos(budgetCentavos, currencyCode: currencyCode, hideAmounts: hideAmounts)}';
+    final valueText =
+        '${CurrencyFormatter.formatCentavos(actualCentavos, currencyCode: currencyCode, hideAmounts: hideAmounts)} / ${CurrencyFormatter.formatCentavos(budgetCentavos, currencyCode: currencyCode, hideAmounts: hideAmounts)}';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

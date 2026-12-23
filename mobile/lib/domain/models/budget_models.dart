@@ -746,6 +746,47 @@ class SavingsGoalModel {
   }
 }
 
+class SavingsTransactionModel {
+  const SavingsTransactionModel({
+    required this.id,
+    required this.userId,
+    this.goalId,
+    this.cycleId,
+    required this.txType,
+    required this.amountCentavos,
+    this.note,
+    required this.txDate,
+    required this.updatedAt,
+    this.deletedAt,
+  });
+
+  final String id;
+  final String userId;
+  final String? goalId;
+  final String? cycleId;
+  final String txType;
+  final int amountCentavos;
+  final String? note;
+  final String txDate;
+  final String updatedAt;
+  final String? deletedAt;
+
+  factory SavingsTransactionModel.fromMap(Map<String, Object?> map) {
+    return SavingsTransactionModel(
+      id: map['id']! as String,
+      userId: map['user_id']! as String,
+      goalId: map['goal_id'] as String?,
+      cycleId: map['cycle_id'] as String?,
+      txType: map['tx_type']! as String,
+      amountCentavos: (map['amount_centavos'] as int?) ?? 0,
+      note: map['note'] as String?,
+      txDate: map['tx_date']! as String,
+      updatedAt: map['updated_at']! as String,
+      deletedAt: map['deleted_at'] as String?,
+    );
+  }
+}
+
 class BucketListItemModel {
   const BucketListItemModel({
     required this.id,

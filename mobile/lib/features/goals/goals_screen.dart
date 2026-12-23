@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 
 import '../../core/theme/earnwell_theme.dart';
@@ -114,7 +116,7 @@ class _SavingsSegmentView extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '$activeCount of ${goals.length} goals active (ON)',
+                      '$activeCount of ${goals.length} goals auto-funded on payday',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
@@ -144,7 +146,7 @@ class _SavingsSegmentView extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(
-                  'Unassigned savings holding: ${CurrencyFormatter.formatCentavos(unassigned, currencyCode: currency, hideAmounts: hide)}',
+                  'Unassigned savings pool: ${CurrencyFormatter.formatCentavos(unassigned, currencyCode: currency, hideAmounts: hide)}',
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: EarnWellColors.amber,
                     fontWeight: FontWeight.w700,
@@ -152,7 +154,7 @@ class _SavingsSegmentView extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Toggle at least one goal ON to sweep these funds automatically.',
+                  'Tap + Deposit on any fund below to move money manually, or turn Auto-fund ON and sweep.',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -251,7 +253,9 @@ class _SavingsGoalCard extends StatelessWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '${_goalTypeLabel(goal.goalType)} · $sharePct% share',
+                          goal.isActive
+                              ? '${_goalTypeLabel(goal.goalType)} · Auto-fund ON ($sharePct% share)'
+                              : '${_goalTypeLabel(goal.goalType)} · Manual only (auto-fund OFF)',
                           key: Key('goal-share-${goal.id}'),
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: goal.isActive
@@ -262,6 +266,16 @@ class _SavingsGoalCard extends StatelessWidget {
                         ),
                       ],
                     ),
+                  ),
+                  IconButton(
+                    key: Key('goal-edit-${goal.id}'),
+                    tooltip: 'Edit savings goal',
+                    onPressed: () => _showEditSavingsGoalSheet(
+                      context,
+                      controller,
+                      goal,
+                    ),
+                    icon: const Icon(Icons.edit_outlined, size: 18),
                   ),
                   Switch(
                     key: Key('goal-toggle-${goal.id}'),
@@ -347,10 +361,38 @@ class _SavingsGoalCard extends StatelessWidget {
                           monthlyNeedsAndBillsCentavos: monthlyBaseline,
                           months: 3,
                         );
-                        await controller.setSavingsGoalTarget(
-                          goal.id,
+                        final formatted = CurrencyFormatter.formatCentavos(
                           suggested,
+                          currencyCode: currencyCode,
                         );
+                        final confirmed = await showDialog<bool>(
+                          context: context,
+                          builder: (dialogContext) => AlertDialog(
+                            title: const Text('Set 3-month emergency target?'),
+                            content: Text(
+                              'Sets a visual progress target of 3x your current cycle Needs + Bills ($formatted). This does not deduct or lock any money, and you can edit or clear it anytime.',
+                            ),
+                            actions: <Widget>[
+                              TextButton(
+                                onPressed: () =>
+                                    Navigator.of(dialogContext).pop(false),
+                                child: const Text('Cancel'),
+                              ),
+                              FilledButton(
+                                key: const Key('goal-suggest-ef-confirm'),
+                                onPressed: () =>
+                                    Navigator.of(dialogContext).pop(true),
+                                child: const Text('Set target'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (confirmed == true) {
+                          await controller.setSavingsGoalTarget(
+                            goal.id,
+                            suggested,
+                          );
+                        }
                       },
                       child: const Text('Set 3-mo target'),
                     ),
@@ -425,7 +467,7 @@ class _BucketListSegmentView extends StatelessWidget {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Add wanted gadgets or travel trips so your Wants allocation fills them in priority order.',
+                    'Add wanted gadgets or travel trips, then tap + Add funds whenever you want to put money aside for them.',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -519,6 +561,16 @@ class _BucketItemCard extends StatelessWidget {
                     ),
                   ),
                   IconButton(
+                    key: Key('bucket-edit-${item.id}'),
+                    tooltip: 'Edit bucket item',
+                    onPressed: () => _showAddBucketItemSheet(
+                      context,
+                      controller,
+                      initialItem: item,
+                    ),
+                    icon: const Icon(Icons.edit_outlined, size: 18),
+                  ),
+                  IconButton(
                     tooltip: 'Delete bucket item',
                     onPressed: () => controller.deleteBucketListItem(item.id),
                     icon: const Icon(Icons.delete_outline_rounded, size: 18),
@@ -580,6 +632,37 @@ class _BucketItemCard extends StatelessWidget {
                 minHeight: 7,
                 borderRadius: BorderRadius.circular(4),
               ),
+              if (item.status != BucketItemStatus.purchased) ...<Widget>[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: <Widget>[
+                    OutlinedButton(
+                      key: Key('bucket-fund-${item.id}'),
+                      onPressed: () => _showBucketMoveDialog(
+                        context,
+                        controller,
+                        item: item,
+                        isAddFunds: true,
+                      ),
+                      child: const Text('+ Add funds'),
+                    ),
+                    OutlinedButton(
+                      key: Key('bucket-withdraw-${item.id}'),
+                      onPressed: item.fundedCentavos > 0
+                          ? () => _showBucketMoveDialog(
+                                context,
+                                controller,
+                                item: item,
+                                isAddFunds: false,
+                              )
+                          : null,
+                      child: const Text('- Withdraw'),
+                    ),
+                  ],
+                ),
+              ],
               if (item.status == BucketItemStatus.ready) ...<Widget>[
                 const SizedBox(height: 12),
                 SizedBox(
@@ -710,6 +793,7 @@ class _SavingsMoveDialog extends StatefulWidget {
 
 class _SavingsMoveDialogState extends State<_SavingsMoveDialog> {
   final TextEditingController _amountController = TextEditingController();
+  bool _useUnassignedPool = true;
   String? _errorText;
   bool _isSaving = false;
 
@@ -722,20 +806,76 @@ class _SavingsMoveDialogState extends State<_SavingsMoveDialog> {
   @override
   Widget build(BuildContext context) {
     final symbol = CurrencyFormatter.symbolFor(widget.controller.currencyCode);
+    final unassigned =
+        widget.controller.activeCycle?.unassignedSavingsCentavos ?? 0;
+    final showPoolOption = widget.isDeposit && unassigned > 0;
+    final showWithdrawAll = !widget.isDeposit && widget.goal.currentCentavos > 0;
+
     return AlertDialog(
       title: Text(
         '${widget.isDeposit ? 'Deposit to' : 'Withdraw from'} ${widget.goal.name}',
       ),
-      content: TextField(
-        key: const Key('savings-move-amount'),
-        controller: _amountController,
-        autofocus: true,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        decoration: InputDecoration(
-          labelText: 'Amount',
-          prefixText: '$symbol ',
-          errorText: _errorText,
-        ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          TextField(
+            key: const Key('savings-move-amount'),
+            controller: _amountController,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              labelText: 'Amount',
+              prefixText: '$symbol ',
+              errorText: _errorText,
+            ),
+          ),
+          if (showPoolOption) ...<Widget>[
+            const SizedBox(height: 8),
+            ActionChip(
+              key: const Key('savings-fill-pool-chip'),
+              label: Text(
+                'Use full pool (${CurrencyFormatter.formatCentavos(unassigned, currencyCode: widget.controller.currencyCode)})',
+              ),
+              onPressed: () {
+                _amountController.text = (unassigned / 100).toStringAsFixed(
+                  unassigned % 100 == 0 ? 0 : 2,
+                );
+                setState(() {
+                  _useUnassignedPool = true;
+                  _errorText = null;
+                });
+              },
+            ),
+            SwitchListTile(
+              key: const Key('savings-use-pool-switch'),
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: const Text('Use Unassigned savings pool'),
+              subtitle: Text(
+                'Available: ${CurrencyFormatter.formatCentavos(unassigned, currencyCode: widget.controller.currencyCode)}',
+              ),
+              value: _useUnassignedPool,
+              onChanged: (v) => setState(() => _useUnassignedPool = v),
+            ),
+          ],
+          if (showWithdrawAll) ...<Widget>[
+            const SizedBox(height: 8),
+            ActionChip(
+              key: const Key('savings-withdraw-all-chip'),
+              label: Text(
+                'Withdraw all (${CurrencyFormatter.formatCentavos(widget.goal.currentCentavos, currencyCode: widget.controller.currencyCode)})',
+              ),
+              onPressed: () {
+                final full = widget.goal.currentCentavos;
+                _amountController.text = (full / 100).toStringAsFixed(
+                  full % 100 == 0 ? 0 : 2,
+                );
+                setState(() => _errorText = null);
+              },
+            ),
+          ],
+        ],
       ),
       actions: <Widget>[
         TextButton(
@@ -758,6 +898,7 @@ class _SavingsMoveDialogState extends State<_SavingsMoveDialog> {
                     goalId: widget.goal.id,
                     amountCentavos: centavos,
                     isDeposit: widget.isDeposit,
+                    fromUnassignedPool: showPoolOption && _useUnassignedPool,
                   );
                   if (context.mounted) {
                     Navigator.of(context).pop();
@@ -773,6 +914,208 @@ class _SavingsMoveDialogState extends State<_SavingsMoveDialog> {
           child: Text(widget.isDeposit ? 'Deposit' : 'Withdraw'),
         ),
       ],
+    );
+  }
+}
+
+Future<void> _showEditSavingsGoalSheet(
+  BuildContext context,
+  EarnWellController controller,
+  SavingsGoalModel goal,
+) async {
+  final messenger = ScaffoldMessenger.of(context);
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (_) => _EditSavingsGoalSheet(
+      controller: controller,
+      goal: goal,
+      parentMessenger: messenger,
+    ),
+  );
+}
+
+class _EditSavingsGoalSheet extends StatefulWidget {
+  const _EditSavingsGoalSheet({
+    required this.controller,
+    required this.goal,
+    required this.parentMessenger,
+  });
+
+  final EarnWellController controller;
+  final SavingsGoalModel goal;
+  final ScaffoldMessengerState parentMessenger;
+
+  @override
+  State<_EditSavingsGoalSheet> createState() => _EditSavingsGoalSheetState();
+}
+
+class _EditSavingsGoalSheetState extends State<_EditSavingsGoalSheet> {
+  late final TextEditingController _nameController;
+  late final TextEditingController _targetController;
+  late int _selectedWeight;
+  String? _errorText;
+  bool _isSaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameController = TextEditingController(text: widget.goal.name);
+    final t = widget.goal.targetCentavos;
+    _targetController = TextEditingController(
+      text: t == null
+          ? ''
+          : (t / 100).toStringAsFixed(t % 100 == 0 ? 0 : 2),
+    );
+    _selectedWeight = widget.goal.allocationWeight;
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _targetController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final symbol = CurrencyFormatter.symbolFor(widget.controller.currencyCode);
+    final weights = <int>{10, 20, 25, 30, 50, _selectedWeight}.toList()..sort();
+
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          16,
+          20,
+          24 + MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              'Edit savings goal',
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('edit-goal-name'),
+              controller: _nameController,
+              decoration: InputDecoration(
+                labelText: 'Goal name',
+                errorText: _errorText,
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('edit-goal-target'),
+              controller: _targetController,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                labelText: 'Target amount (optional)',
+                prefixText: '$symbol ',
+              ),
+            ),
+            if (widget.goal.targetCentavos != null) ...<Widget>[
+              const SizedBox(height: 4),
+              TextButton(
+                key: const Key('edit-goal-clear-target'),
+                onPressed: _isSaving
+                    ? null
+                    : () async {
+                        setState(() => _isSaving = true);
+                        await widget.controller.updateSavingsGoalDetails(
+                          goalId: widget.goal.id,
+                          clearTarget: true,
+                        );
+                        if (context.mounted) {
+                          Navigator.of(context).pop();
+                        }
+                        widget.parentMessenger.showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              'Cleared target for ${widget.goal.name}.',
+                            ),
+                          ),
+                        );
+                      },
+                child: const Text('Clear target'),
+              ),
+            ],
+            const SizedBox(height: 12),
+            Text(
+              'Share weight',
+              style: theme.textTheme.labelLarge,
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              children: weights.map((w) {
+                return ChoiceChip(
+                  label: Text('$w'),
+                  selected: _selectedWeight == w,
+                  onSelected: (_) => setState(() => _selectedWeight = w),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 18),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                key: const Key('edit-goal-save'),
+                onPressed: _isSaving
+                    ? null
+                    : () async {
+                        final name = _nameController.text.trim();
+                        if (name.isEmpty) {
+                          setState(
+                            () => _errorText = 'Enter a savings goal name.',
+                          );
+                          return;
+                        }
+                        final rawTarget = _targetController.text.trim();
+                        int? parsedTarget;
+                        if (rawTarget.isNotEmpty) {
+                          parsedTarget =
+                              CurrencyFormatter.parseCentavos(rawTarget);
+                          if (parsedTarget == null || parsedTarget <= 0) {
+                            setState(
+                              () => _errorText =
+                                  'Enter a target greater than zero or leave blank.',
+                            );
+                            return;
+                          }
+                        }
+                        setState(() => _isSaving = true);
+                        await widget.controller.updateSavingsGoalDetails(
+                          goalId: widget.goal.id,
+                          name: name,
+                          targetCentavos: parsedTarget,
+                          clearTarget: rawTarget.isEmpty,
+                          allocationWeight: _selectedWeight,
+                        );
+                        if (context.mounted) {
+                          Navigator.of(context).pop();
+                        }
+                        widget.parentMessenger.showSnackBar(
+                          SnackBar(content: Text('Updated "$name".')),
+                        );
+                      },
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 14),
+                  child: Text('Save changes'),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -810,6 +1153,7 @@ class _AddCustomGoalSheetState extends State<_AddCustomGoalSheet> {
   final TextEditingController _targetController = TextEditingController();
   SavingsGoalType _selectedType = SavingsGoalType.custom;
   int _selectedWeight = 25;
+  bool _autoFundOnPayday = false;
   String? _errorText;
   bool _isSaving = false;
 
@@ -910,7 +1254,18 @@ class _AddCustomGoalSheetState extends State<_AddCustomGoalSheet> {
                 );
               }).toList(),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 8),
+            SwitchListTile(
+              key: const Key('custom-goal-autofund-switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Auto-fund on payday'),
+              subtitle: const Text(
+                'Off by default. Deposit manually anytime, or turn on to receive a share on payday.',
+              ),
+              value: _autoFundOnPayday,
+              onChanged: (v) => setState(() => _autoFundOnPayday = v),
+            ),
+            const SizedBox(height: 14),
             SizedBox(
               width: double.infinity,
               child: FilledButton(
@@ -936,6 +1291,7 @@ class _AddCustomGoalSheetState extends State<_AddCustomGoalSheet> {
                           goalType: _selectedType,
                           targetCentavos: target,
                           allocationWeight: _selectedWeight,
+                          isActive: _autoFundOnPayday,
                         );
                         if (context.mounted) {
                           Navigator.of(context).pop();
@@ -959,10 +1315,186 @@ class _AddCustomGoalSheetState extends State<_AddCustomGoalSheet> {
   }
 }
 
+Future<void> _showBucketMoveDialog(
+  BuildContext context,
+  EarnWellController controller, {
+  required BucketListItemModel item,
+  required bool isAddFunds,
+}) async {
+  final messenger = ScaffoldMessenger.of(context);
+  await showDialog<void>(
+    context: context,
+    builder: (_) => _BucketMoveDialog(
+      controller: controller,
+      item: item,
+      isAddFunds: isAddFunds,
+      parentMessenger: messenger,
+    ),
+  );
+}
+
+class _BucketMoveDialog extends StatefulWidget {
+  const _BucketMoveDialog({
+    required this.controller,
+    required this.item,
+    required this.isAddFunds,
+    required this.parentMessenger,
+  });
+
+  final EarnWellController controller;
+  final BucketListItemModel item;
+  final bool isAddFunds;
+  final ScaffoldMessengerState parentMessenger;
+
+  @override
+  State<_BucketMoveDialog> createState() => _BucketMoveDialogState();
+}
+
+class _BucketMoveDialogState extends State<_BucketMoveDialog> {
+  final TextEditingController _amountController = TextEditingController();
+  bool _adjustFunMoney = true;
+  String? _errorText;
+  bool _isSaving = false;
+
+  @override
+  void dispose() {
+    _amountController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final currency = widget.controller.currencyCode;
+    final symbol = CurrencyFormatter.symbolFor(currency);
+    final hasCycle = widget.controller.activeCycle != null;
+    final funLeft = max(
+      0,
+      widget.controller.dailySnapshot?.unspentFunCycleCentavos ?? 0,
+    );
+    final remaining = widget.item.remainingToTargetCentavos;
+
+    return AlertDialog(
+      title: Text(
+        '${widget.isAddFunds ? 'Add funds to' : 'Withdraw from'} ${widget.item.title}',
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          TextField(
+            key: const Key('bucket-move-amount'),
+            controller: _amountController,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              labelText: 'Amount',
+              prefixText: '$symbol ',
+              errorText: _errorText,
+            ),
+          ),
+          if (widget.isAddFunds && remaining > 0) ...<Widget>[
+            const SizedBox(height: 8),
+            ActionChip(
+              key: const Key('bucket-fill-remaining-chip'),
+              label: Text(
+                'Fill remaining (${CurrencyFormatter.formatCentavos(remaining, currencyCode: currency)})',
+              ),
+              onPressed: () {
+                _amountController.text = (remaining / 100).toStringAsFixed(
+                  remaining % 100 == 0 ? 0 : 2,
+                );
+                setState(() => _errorText = null);
+              },
+            ),
+          ],
+          if (!widget.isAddFunds && widget.item.fundedCentavos > 0) ...<Widget>[
+            const SizedBox(height: 8),
+            ActionChip(
+              key: const Key('bucket-withdraw-all-chip'),
+              label: Text(
+                'Withdraw all (${CurrencyFormatter.formatCentavos(widget.item.fundedCentavos, currencyCode: currency)})',
+              ),
+              onPressed: () {
+                final full = widget.item.fundedCentavos;
+                _amountController.text = (full / 100).toStringAsFixed(
+                  full % 100 == 0 ? 0 : 2,
+                );
+                setState(() => _errorText = null);
+              },
+            ),
+          ],
+          if (hasCycle) ...<Widget>[
+            const SizedBox(height: 6),
+            SwitchListTile(
+              key: Key(
+                widget.isAddFunds
+                    ? 'bucket-deduct-fun-switch'
+                    : 'bucket-return-fun-switch',
+              ),
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: Text(
+                widget.isAddFunds
+                    ? 'Deduct from Fun money'
+                    : 'Return to Fun money',
+              ),
+              subtitle: Text(
+                widget.isAddFunds
+                    ? 'Fun money left: ${CurrencyFormatter.formatCentavos(funLeft, currencyCode: currency)}. Turn off to fund externally.'
+                    : 'Adds the withdrawn amount back to your Fun money budget.',
+              ),
+              value: _adjustFunMoney,
+              onChanged: (v) => setState(() => _adjustFunMoney = v),
+            ),
+          ],
+        ],
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const Key('bucket-move-confirm'),
+          onPressed: _isSaving
+              ? null
+              : () async {
+                  final centavos =
+                      CurrencyFormatter.parseCentavos(_amountController.text);
+                  if (centavos == null || centavos <= 0) {
+                    setState(() => _errorText = 'Enter a valid amount.');
+                    return;
+                  }
+                  setState(() => _isSaving = true);
+                  await widget.controller.recordManualBucketListMove(
+                    itemId: widget.item.id,
+                    amountCentavos: centavos,
+                    isAddFunds: widget.isAddFunds,
+                    adjustFunMoney: hasCycle && _adjustFunMoney,
+                  );
+                  if (context.mounted) {
+                    Navigator.of(context).pop();
+                  }
+                  widget.parentMessenger.showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        '${widget.isAddFunds ? 'Added' : 'Withdrew'} ${CurrencyFormatter.formatCentavos(centavos, currencyCode: currency)} (${widget.item.title}).',
+                      ),
+                    ),
+                  );
+                },
+          child: Text(widget.isAddFunds ? 'Add funds' : 'Withdraw'),
+        ),
+      ],
+    );
+  }
+}
+
 Future<void> _showAddBucketItemSheet(
   BuildContext context,
-  EarnWellController controller,
-) async {
+  EarnWellController controller, {
+  BucketListItemModel? initialItem,
+}) async {
   final messenger = ScaffoldMessenger.of(context);
   await showModalBottomSheet<void>(
     context: context,
@@ -970,6 +1502,7 @@ Future<void> _showAddBucketItemSheet(
     builder: (_) => _AddBucketItemSheet(
       controller: controller,
       parentMessenger: messenger,
+      initialItem: initialItem,
     ),
   );
 }
@@ -978,10 +1511,12 @@ class _AddBucketItemSheet extends StatefulWidget {
   const _AddBucketItemSheet({
     required this.controller,
     required this.parentMessenger,
+    this.initialItem,
   });
 
   final EarnWellController controller;
   final ScaffoldMessengerState parentMessenger;
+  final BucketListItemModel? initialItem;
 
   @override
   State<_AddBucketItemSheet> createState() => _AddBucketItemSheetState();
@@ -995,6 +1530,23 @@ class _AddBucketItemSheetState extends State<_AddBucketItemSheet> {
   bool _enableCoolingOff = true;
   String? _errorText;
   bool _isSaving = false;
+
+  bool get _isEditing => widget.initialItem != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final item = widget.initialItem;
+    if (item != null) {
+      _titleController.text = item.title;
+      _targetController.text = (item.targetCentavos / 100).toStringAsFixed(
+        item.targetCentavos % 100 == 0 ? 0 : 2,
+      );
+      _linkController.text = item.referenceUrl ?? '';
+      _selectedType = item.itemType;
+      _enableCoolingOff = item.coolingOffUntil != null;
+    }
+  }
 
   @override
   void dispose() {
@@ -1022,7 +1574,7 @@ class _AddBucketItemSheetState extends State<_AddBucketItemSheet> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             Text(
-              'New bucket list item',
+              _isEditing ? 'Edit bucket list item' : 'New bucket list item',
               style: theme.textTheme.titleLarge?.copyWith(
                 fontWeight: FontWeight.w700,
               ),
@@ -1107,27 +1659,45 @@ class _AddBucketItemSheetState extends State<_AddBucketItemSheet> {
                           return;
                         }
                         setState(() => _isSaving = true);
-                        await widget.controller.createBucketListItem(
-                          title: title,
-                          itemType: _selectedType,
-                          targetCentavos: target,
-                          enableCoolingOff: _enableCoolingOff,
-                          referenceUrl: _linkController.text.trim().isEmpty
-                              ? null
-                              : _linkController.text.trim(),
-                        );
+                        final link = _linkController.text.trim().isEmpty
+                            ? null
+                            : _linkController.text.trim();
+                        if (_isEditing) {
+                          await widget.controller.updateBucketListItemDetails(
+                            itemId: widget.initialItem!.id,
+                            title: title,
+                            itemType: _selectedType,
+                            targetCentavos: target,
+                            enableCoolingOff: _enableCoolingOff,
+                            referenceUrl: link,
+                          );
+                        } else {
+                          await widget.controller.createBucketListItem(
+                            title: title,
+                            itemType: _selectedType,
+                            targetCentavos: target,
+                            enableCoolingOff: _enableCoolingOff,
+                            referenceUrl: link,
+                          );
+                        }
                         if (context.mounted) {
                           Navigator.of(context).pop();
                         }
                         widget.parentMessenger.showSnackBar(
                           SnackBar(
-                            content: Text('Added "$title" to bucket list.'),
+                            content: Text(
+                              _isEditing
+                                  ? 'Updated "$title".'
+                                  : 'Added "$title" to bucket list.',
+                            ),
                           ),
                         );
                       },
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 14),
-                  child: Text('Save bucket item'),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  child: Text(
+                    _isEditing ? 'Save changes' : 'Save bucket item',
+                  ),
                 ),
               ),
             ),

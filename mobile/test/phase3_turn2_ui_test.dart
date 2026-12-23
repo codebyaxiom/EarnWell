@@ -125,7 +125,9 @@ void main() {
 
     expect(controller.activeCycle!.status, 'active');
     expect(controller.activeCycle!.netIncomeCentavos, 2300000);
-    expect(controller.totalSavedCentavos, 540000); // 2,400 + 3,000
+    // Starter goals default to manual-only (auto-fund OFF), so savings stays in the pool.
+    expect(controller.activeCycle!.unassignedSavingsCentavos, 540000); // 2,400 + 3,000
+    expect(controller.totalSavedCentavos, 0);
   });
 
   testWidgets('Payday Wizard surfaces Deficit Guard, sweeps leftovers, and advances payslip without double-cut',
@@ -173,23 +175,31 @@ void main() {
 
     final efGoal = controller.savingsGoals
         .firstWhere((g) => g.goalType == SavingsGoalType.emergency);
-    final sinkingGoal = controller.savingsGoals
-        .firstWhere((g) => g.goalType == SavingsGoalType.sinking);
+    final ltGoal = controller.savingsGoals
+        .firstWhere((g) => g.goalType == SavingsGoalType.investment);
 
+    // All starter goals start OFF (manual only) until the owner turns auto-fund ON.
     expect(
       tester.widget<Text>(find.byKey(Key('goal-share-${efGoal.id}'))).data,
-      'Emergency · 50.0% share',
+      'Emergency · Manual only (auto-fund OFF)',
     );
 
-    // Toggle Sinking Fund OFF -> Emergency rebalances from 50.0% to 71.4%.
-    await tapVisible(tester, find.byKey(Key('goal-toggle-${sinkingGoal.id}')));
+    // Turn Emergency (weight 50) & Long-Term (weight 20) ON -> Emergency gets 71.4%.
+    await tapVisible(tester, find.byKey(Key('goal-toggle-${efGoal.id}')));
+    await tapVisible(tester, find.byKey(Key('goal-toggle-${ltGoal.id}')));
     expect(
       tester.widget<Text>(find.byKey(Key('goal-share-${efGoal.id}'))).data,
-      'Emergency · 71.4% share',
+      'Emergency · Auto-fund ON (71.4% share)',
     );
 
-    // Create custom goal "Laptop Fund" with 20,000 target.
+    // Create custom goal "Laptop Fund" with 20,000 target (auto-fund defaults OFF).
     await tapVisible(tester, find.byKey(const Key('goals-add-custom-btn')));
+    expect(
+      tester
+          .widget<SwitchListTile>(find.byKey(const Key('custom-goal-autofund-switch')))
+          .value,
+      isFalse,
+    );
     await tester.enterText(
       find.byKey(const Key('custom-goal-name')),
       'Laptop Fund',
@@ -202,9 +212,12 @@ void main() {
 
     final laptop =
         controller.savingsGoals.firstWhere((g) => g.name == 'Laptop Fund');
+    expect(laptop.isActive, isFalse);
     expect(find.text('Laptop Fund'), findsOneWidget);
 
-    // Deposit PHP 500 manually into Laptop Fund.
+    // Deposit PHP 500 manually from Unassigned savings pool into Laptop Fund.
+    final poolBefore = controller.activeCycle!.unassignedSavingsCentavos;
+    expect(poolBefore, 240000);
     await tapVisible(tester, find.byKey(Key('goal-deposit-${laptop.id}')));
     await tester.enterText(
       find.byKey(const Key('savings-move-amount')),
@@ -215,6 +228,7 @@ void main() {
     final updatedLaptop =
         controller.savingsGoals.firstWhere((g) => g.id == laptop.id);
     expect(updatedLaptop.currentCentavos, 50000);
+    expect(controller.activeCycle!.unassignedSavingsCentavos, 190000);
     expect(find.text('₱500.00'), findsWidgets);
   });
 
@@ -247,16 +261,32 @@ void main() {
     expect(find.text('Japan Trip'), findsOneWidget);
     expect(find.text('Cooling off: 7d left'), findsOneWidget);
 
-    // Run a payday split (20k net - 8k Rent = 12k -> 1,800 bucket funding -> 100% Ready).
+    // Run a payday split -> defaults to 100 / 0 (Manual), so Bucket List is NOT auto-funded.
     await tapVisible(tester, find.byKey(const Key('nav-allocate')));
     await tapVisible(tester, find.byKey(const Key('allocate-new-payday-btn')));
+    expect(
+      tester.widget<ChoiceChip>(find.byKey(const Key('payday-wants-100'))).selected,
+      isTrue,
+    );
     await tapVisible(tester, find.byKey(const Key('payday-confirm-btn')));
 
     await tapVisible(tester, find.byKey(const Key('nav-goals')));
     await tapVisible(tester, find.byKey(const Key('goals-segment-bucket')));
 
-    expect(find.text('Ready to buy!'), findsOneWidget);
+    expect(controller.bucketListItems.single.fundedCentavos, 0);
+    expect(find.text('Ready to buy!'), findsNothing);
+
+    // Manually add PHP 1,800 from Fun money to Japan Trip -> Ready to buy!
     final tripItem = controller.bucketListItems.single;
+    await tapVisible(tester, find.byKey(Key('bucket-fund-${tripItem.id}')));
+    await tester.enterText(
+      find.byKey(const Key('bucket-move-amount')),
+      '1800',
+    );
+    await tapVisible(tester, find.byKey(const Key('bucket-move-confirm')));
+
+    expect(controller.activeCycle!.funBudgetCentavos, 180000);
+    expect(find.text('Ready to buy!'), findsOneWidget);
     await tapVisible(tester, find.byKey(Key('bucket-buy-${tripItem.id}')));
 
     // Confirm cooling-off override dialog.

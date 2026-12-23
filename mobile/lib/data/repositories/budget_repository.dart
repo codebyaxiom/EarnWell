@@ -258,7 +258,7 @@ class BudgetRepository {
     int currentCentavos = 0,
     String? targetDate,
     int allocationWeight = 25,
-    bool isActive = true,
+    bool isActive = false,
     String? userId,
     String? nowIso,
   }) async {
@@ -402,6 +402,8 @@ class BudgetRepository {
 
   Future<void> updateSavingsGoal({
     required String goalId,
+    String? name,
+    SavingsGoalType? goalType,
     int? targetCentavos,
     bool clearTarget = false,
     int? allocationWeight,
@@ -416,6 +418,12 @@ class BudgetRepository {
       'updated_at': nowIso ?? TimeManila.nowManilaIso(),
       'sync_status': 'dirty',
     };
+    if (name != null && name.trim().isNotEmpty) {
+      updates['name'] = name.trim();
+    }
+    if (goalType != null) {
+      updates['goal_type'] = goalType.dbValue;
+    }
     if (clearTarget) {
       updates['target_centavos'] = null;
     } else if (targetCentavos != null) {
@@ -439,10 +447,14 @@ class BudgetRepository {
   }
 
   /// Records a manual deposit or withdrawal on [goalId] inside one transaction.
+  /// When [isDeposit] and [fromUnassignedPool] are true and [cycleId] has an
+  /// unassigned savings pool, the pool is decremented by up to [amountCentavos].
   Future<int> recordManualSavingsTransaction({
     required String goalId,
     required int amountCentavos,
     required bool isDeposit,
+    String? cycleId,
+    bool fromUnassignedPool = false,
     String? note,
     String? userId,
     String? nowIso,
@@ -476,15 +488,47 @@ class BudgetRepository {
       final appliedAmount = isDeposit ? amountCentavos : (current - newBalance);
 
       if (appliedAmount > 0) {
+        var usedFromPool = 0;
+        if (isDeposit && fromUnassignedPool && cycleId != null) {
+          final cycleRows = await txn.query(
+            'payday_cycles',
+            where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
+            whereArgs: <Object?>[cycleId, uid],
+            limit: 1,
+          );
+          if (cycleRows.isNotEmpty) {
+            final cycle = PaydayCycleModel.fromMap(cycleRows.first);
+            if (cycle.unassignedSavingsCentavos > 0) {
+              usedFromPool =
+                  min(cycle.unassignedSavingsCentavos, appliedAmount);
+              await txn.update(
+                'payday_cycles',
+                <String, Object?>{
+                  'unassigned_savings_centavos':
+                      cycle.unassignedSavingsCentavos - usedFromPool,
+                  'updated_at': now,
+                  'sync_status': 'dirty',
+                },
+                where: 'id = ?',
+                whereArgs: <Object?>[cycle.id],
+              );
+            }
+          }
+        }
+
         await txn.insert('savings_transactions', <String, Object?>{
           'id': _uuid.v4(),
           'user_id': uid,
           'goal_id': goal.id,
-          'cycle_id': null,
+          'cycle_id': cycleId,
           'tx_type': isDeposit ? 'manual_deposit' : 'withdrawal',
           'amount_centavos': appliedAmount,
           'note': note?.trim() ??
-              (isDeposit ? 'Manual deposit' : 'Manual withdrawal'),
+              (isDeposit
+                  ? (usedFromPool > 0
+                      ? 'Manual deposit from savings pool'
+                      : 'Manual deposit')
+                  : 'Manual withdrawal'),
           'tx_date': now,
           'updated_at': now,
           'server_updated_at': null,
@@ -635,6 +679,218 @@ class BudgetRepository {
     );
   }
 
+  /// Updates an existing bucket list item using explicit UPDATE (preserving
+  /// funded amount and foreign-key links).
+  Future<BucketListItemModel> updateBucketListItem({
+    required String itemId,
+    required String title,
+    required BucketItemType itemType,
+    required int targetCentavos,
+    String? referenceUrl,
+    bool clearReferenceUrl = false,
+    String? coolingOffUntil,
+    bool clearCoolingOff = false,
+    String? userId,
+    String? nowIso,
+  }) async {
+    final uid = userId ?? defaultUserId;
+    if (targetCentavos <= 0) {
+      throw ArgumentError.value(
+        targetCentavos,
+        'targetCentavos',
+        'Target cost must be > 0.',
+      );
+    }
+    final db = await _db.open();
+    final now = nowIso ?? TimeManila.nowManilaIso();
+
+    return db.transaction((txn) async {
+      final rows = await txn.query(
+        'bucket_list_items',
+        where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
+        whereArgs: <Object?>[itemId, uid],
+        limit: 1,
+      );
+      if (rows.isEmpty) {
+        throw StateError('Bucket list item "$itemId" not found.');
+      }
+
+      final existing = BucketListItemModel.fromMap(rows.first);
+      final nextStatus = (existing.status == BucketItemStatus.purchased ||
+              existing.status == BucketItemStatus.archived)
+          ? existing.status
+          : (existing.fundedCentavos >= targetCentavos
+              ? BucketItemStatus.ready
+              : BucketItemStatus.active);
+
+      final updates = <String, Object?>{
+        'title': title.trim(),
+        'item_type': itemType.dbValue,
+        'target_centavos': targetCentavos,
+        'status': nextStatus.dbValue,
+        'updated_at': now,
+        'sync_status': 'dirty',
+      };
+      if (clearReferenceUrl) {
+        updates['reference_url'] = null;
+      } else if (referenceUrl != null) {
+        updates['reference_url'] = referenceUrl.trim().isEmpty
+            ? null
+            : referenceUrl.trim();
+      }
+      if (clearCoolingOff) {
+        updates['cooling_off_until'] = null;
+      } else if (coolingOffUntil != null) {
+        updates['cooling_off_until'] = coolingOffUntil;
+      }
+
+      await txn.update(
+        'bucket_list_items',
+        updates,
+        where: 'id = ? AND user_id = ?',
+        whereArgs: <Object?>[itemId, uid],
+      );
+
+      final nextRefUrl = clearReferenceUrl
+          ? null
+          : (referenceUrl != null
+              ? (referenceUrl.trim().isEmpty ? null : referenceUrl.trim())
+              : existing.referenceUrl);
+      final nextCooling = clearCoolingOff
+          ? null
+          : (coolingOffUntil ?? existing.coolingOffUntil);
+
+      return existing.copyWith(
+        title: title.trim(),
+        itemType: itemType,
+        targetCentavos: targetCentavos,
+        status: nextStatus,
+        referenceUrl: nextRefUrl,
+        coolingOffUntil: nextCooling,
+        updatedAt: now,
+        syncStatus: 'dirty',
+      );
+    });
+  }
+
+  /// Manually adds funds to or withdraws funds from a bucket list item.
+  /// When [adjustFunMoney] is true and [cycleId] is active, transfers between
+  /// `fun_budget_centavos` and `bucket_budget_centavos` atomically.
+  Future<BucketListItemModel> recordManualBucketListMove({
+    required String itemId,
+    required int amountCentavos,
+    required bool isAddFunds,
+    String? cycleId,
+    bool adjustFunMoney = true,
+    String? userId,
+    String? nowIso,
+  }) async {
+    final uid = userId ?? defaultUserId;
+    if (amountCentavos <= 0) {
+      throw ArgumentError.value(
+        amountCentavos,
+        'amountCentavos',
+        'Move amount must be > 0.',
+      );
+    }
+    final db = await _db.open();
+    final now = nowIso ?? TimeManila.nowManilaIso();
+
+    return db.transaction((txn) async {
+      final rows = await txn.query(
+        'bucket_list_items',
+        where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
+        whereArgs: <Object?>[itemId, uid],
+        limit: 1,
+      );
+      if (rows.isEmpty) {
+        throw StateError('Bucket list item "$itemId" not found.');
+      }
+
+      final item = BucketListItemModel.fromMap(rows.first);
+      final newFunded = isAddFunds
+          ? item.fundedCentavos + amountCentavos
+          : max(0, item.fundedCentavos - amountCentavos);
+      final appliedAmount =
+          isAddFunds ? amountCentavos : (item.fundedCentavos - newFunded);
+      final newStatus = (item.status == BucketItemStatus.purchased ||
+              item.status == BucketItemStatus.archived)
+          ? item.status
+          : (newFunded >= item.targetCentavos
+              ? BucketItemStatus.ready
+              : BucketItemStatus.active);
+
+      await txn.update(
+        'bucket_list_items',
+        <String, Object?>{
+          'funded_centavos': newFunded,
+          'status': newStatus.dbValue,
+          'updated_at': now,
+          'sync_status': 'dirty',
+        },
+        where: 'id = ? AND user_id = ?',
+        whereArgs: <Object?>[item.id, uid],
+      );
+
+      if (appliedAmount > 0 && adjustFunMoney && cycleId != null) {
+        final cycleRows = await txn.query(
+          'payday_cycles',
+          where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
+          whereArgs: <Object?>[cycleId, uid],
+          limit: 1,
+        );
+        if (cycleRows.isNotEmpty) {
+          final cycle = PaydayCycleModel.fromMap(cycleRows.first);
+          if (isAddFunds) {
+            final funSpent = Sqflite.firstIntValue(
+                  await txn.rawQuery(
+                    "SELECT COALESCE(SUM(amount_centavos), 0) FROM expenses WHERE user_id = ? AND cycle_id = ? AND bucket = 'fun_money' AND deleted_at IS NULL",
+                    <Object?>[uid, cycleId],
+                  ),
+                ) ??
+                0;
+            final availableFun = max(0, cycle.funBudgetCentavos - funSpent);
+            final deductFromFun = min(availableFun, appliedAmount);
+            if (deductFromFun > 0) {
+              await txn.update(
+                'payday_cycles',
+                <String, Object?>{
+                  'fun_budget_centavos': cycle.funBudgetCentavos - deductFromFun,
+                  'bucket_budget_centavos':
+                      cycle.bucketBudgetCentavos + deductFromFun,
+                  'updated_at': now,
+                  'sync_status': 'dirty',
+                },
+                where: 'id = ?',
+                whereArgs: <Object?>[cycle.id],
+              );
+            }
+          } else {
+            await txn.update(
+              'payday_cycles',
+              <String, Object?>{
+                'fun_budget_centavos': cycle.funBudgetCentavos + appliedAmount,
+                'bucket_budget_centavos':
+                    max(0, cycle.bucketBudgetCentavos - appliedAmount),
+                'updated_at': now,
+                'sync_status': 'dirty',
+              },
+              where: 'id = ?',
+              whereArgs: <Object?>[cycle.id],
+            );
+          }
+        }
+      }
+
+      return item.copyWith(
+        fundedCentavos: newFunded,
+        status: newStatus,
+        updatedAt: now,
+        syncStatus: 'dirty',
+      );
+    });
+  }
+
   Future<List<KeywordRuleModel>> listKeywordRules({
     String? userId,
   }) async {
@@ -753,6 +1009,13 @@ class BudgetRepository {
       whereArgs: <Object?>[uid],
       orderBy: 'tx_date DESC, updated_at DESC',
     );
+  }
+
+  Future<List<SavingsTransactionModel>> listSavingsTransactionModels({
+    String? userId,
+  }) async {
+    final rows = await listSavingsTransactions(userId: userId);
+    return rows.map(SavingsTransactionModel.fromMap).toList();
   }
 
   /// Starts a new PaydayCycle atomically, closing any active prior cycle,

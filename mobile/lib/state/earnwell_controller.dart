@@ -148,6 +148,8 @@ class EarnWellController extends ChangeNotifier {
   List<RecurringItemModel> recurringItems = <RecurringItemModel>[];
   Set<String> paidRecurringIdsInCycle = <String>{};
   List<SavingsGoalModel> savingsGoals = <SavingsGoalModel>[];
+  List<SavingsTransactionModel> savingsTransactions =
+      <SavingsTransactionModel>[];
   List<BucketListItemModel> bucketListItems = <BucketListItemModel>[];
   List<KeywordRuleModel> keywordRules = <KeywordRuleModel>[];
 
@@ -157,6 +159,7 @@ class EarnWellController extends ChangeNotifier {
         selectedCycleId: selectedInsightsCycleId ?? activeCycle?.id,
         savingsGoals: savingsGoals,
         flexibleLoans: flexibleLoans,
+        savingsTransactions: savingsTransactions,
       );
 
   int get cycleSpentTotalCentavos =>
@@ -397,6 +400,7 @@ class EarnWellController extends ChangeNotifier {
         needsPct: needsPct,
         wantsPct: wantsPct,
         savingsPct: savingsPct,
+        funWantsPct: 100,
         nowIso: _nowTimestampIso(),
       );
 
@@ -620,7 +624,7 @@ class EarnWellController extends ChangeNotifier {
     int needsPct = 50,
     int wantsPct = 30,
     int savingsPct = 20,
-    int funWantsPct = 50,
+    int funWantsPct = 100,
     LeftoverStrategy leftoverStrategy = LeftoverStrategy.none,
     String? leftoverFlexibleLoanId,
     int deficitCoverFromSavingsCentavos = 0,
@@ -730,7 +734,7 @@ class EarnWellController extends ChangeNotifier {
     SavingsGoalType goalType = SavingsGoalType.custom,
     int? targetCentavos,
     int allocationWeight = 25,
-    bool isActive = true,
+    bool isActive = false,
   }) async {
     lastError = null;
     try {
@@ -768,10 +772,37 @@ class EarnWellController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> updateSavingsGoalDetails({
+    required String goalId,
+    String? name,
+    int? targetCentavos,
+    bool clearTarget = false,
+    int? allocationWeight,
+  }) async {
+    lastError = null;
+    try {
+      await repository.updateSavingsGoal(
+        goalId: goalId,
+        name: name,
+        targetCentavos: targetCentavos,
+        clearTarget: clearTarget,
+        allocationWeight: allocationWeight,
+        nowIso: _nowTimestampIso(),
+      );
+      await _loadAllData();
+    } catch (err) {
+      lastError = 'Could not update savings goal: $err';
+      notifyListeners();
+      rethrow;
+    }
+    notifyListeners();
+  }
+
   Future<void> recordManualSavingsMove({
     required String goalId,
     required int amountCentavos,
     required bool isDeposit,
+    bool fromUnassignedPool = false,
     String? note,
   }) async {
     lastError = null;
@@ -784,6 +815,8 @@ class EarnWellController extends ChangeNotifier {
         goalId: goalId,
         amountCentavos: amountCentavos,
         isDeposit: isDeposit,
+        cycleId: activeCycle?.id,
+        fromUnassignedPool: fromUnassignedPool,
         note: note,
         nowIso: _nowTimestampIso(),
       );
@@ -863,6 +896,87 @@ class EarnWellController extends ChangeNotifier {
       return created;
     } catch (err) {
       lastError = 'Could not save bucket list item: $err';
+      notifyListeners();
+      rethrow;
+    }
+  }
+
+  Future<void> updateBucketListItemDetails({
+    required String itemId,
+    required String title,
+    required BucketItemType itemType,
+    required int targetCentavos,
+    bool enableCoolingOff = true,
+    String? referenceUrl,
+  }) async {
+    lastError = null;
+    try {
+      final existing = bucketListItems
+          .where((i) => i.id == itemId)
+          .cast<BucketListItemModel?>()
+          .firstWhere((_) => true, orElse: () => null);
+      final keepExistingCooling =
+          enableCoolingOff && existing?.coolingOffUntil != null;
+      final coolingUntil = enableCoolingOff
+          ? (keepExistingCooling
+              ? existing!.coolingOffUntil
+              : TimeManila.addDaysToYmd(todayYmd, 7))
+          : null;
+      await repository.updateBucketListItem(
+        itemId: itemId,
+        title: title,
+        itemType: itemType,
+        targetCentavos: targetCentavos,
+        coolingOffUntil: coolingUntil,
+        clearCoolingOff: !enableCoolingOff,
+        referenceUrl: referenceUrl,
+        clearReferenceUrl: referenceUrl == null || referenceUrl.trim().isEmpty,
+        nowIso: _nowTimestampIso(),
+      );
+      await _loadAllData();
+    } catch (err) {
+      lastError = 'Could not update bucket list item: $err';
+      notifyListeners();
+      rethrow;
+    }
+    notifyListeners();
+  }
+
+  Future<BucketListItemModel> recordManualBucketListMove({
+    required String itemId,
+    required int amountCentavos,
+    required bool isAddFunds,
+    bool adjustFunMoney = true,
+  }) async {
+    lastError = null;
+    try {
+      final beforeItem = bucketListItems
+          .where((i) => i.id == itemId)
+          .cast<BucketListItemModel?>()
+          .firstWhere((_) => true, orElse: () => null);
+      final updated = await repository.recordManualBucketListMove(
+        itemId: itemId,
+        amountCentavos: amountCentavos,
+        isAddFunds: isAddFunds,
+        cycleId: activeCycle?.id,
+        adjustFunMoney: adjustFunMoney,
+        nowIso: _nowTimestampIso(),
+      );
+      if (isAddFunds &&
+          beforeItem != null &&
+          beforeItem.status == BucketItemStatus.active &&
+          updated.status == BucketItemStatus.ready) {
+        await notificationCoordinator.sendGoalReachedAlert(
+          prefs: notificationPrefs,
+          name: updated.title,
+          isBucketList: true,
+        );
+      }
+      await _loadAllData();
+      notifyListeners();
+      return updated;
+    } catch (err) {
+      lastError = 'Could not update bucket list funds: $err';
       notifyListeners();
       rethrow;
     }
@@ -1313,6 +1427,7 @@ class EarnWellController extends ChangeNotifier {
     );
     recurringItems = await repository.listRecurringItems(activeOnly: false);
     savingsGoals = await repository.listSavingsGoals();
+    savingsTransactions = await repository.listSavingsTransactionModels();
     bucketListItems = await repository.listBucketListItems();
     keywordRules = await repository.listKeywordRules();
     pendingDirtyCount = await repository.countDirtyRows();
