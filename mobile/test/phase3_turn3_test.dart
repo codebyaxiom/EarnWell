@@ -474,7 +474,13 @@ void main() {
         note: 'Jollibee',
       );
 
-      await tester.pumpWidget(EarnWellApp(controller: controller));
+      var fakeNow = DateTime(2026, 4, 15, 10, 0);
+      await tester.pumpWidget(
+        EarnWellApp(
+          controller: controller,
+          clockProvider: () => fakeNow,
+        ),
+      );
       await tester.pumpAndSettle();
 
       // Verify Insights tab displays actual vs plan and top category.
@@ -540,8 +546,17 @@ void main() {
       await tester.pumpAndSettle();
       expect((await controller.listBackupFiles()).length, 1);
 
-      // Simulate app backgrounding (paused) + returning (resumed) -> App Lock overlay appears and preserves Settings underneath.
+      // Default 5-minute grace period: quick return stays unlocked.
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      fakeNow = fakeNow.add(const Duration(minutes: 2));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('app-lock-screen')), findsNothing);
+      expect(lockGateway.authCalls, 1);
+
+      // Returning after 5 minutes locks and preserves Settings underneath.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      fakeNow = fakeNow.add(const Duration(minutes: 5));
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('app-lock-screen')), findsOneWidget);
@@ -551,6 +566,28 @@ void main() {
       expect(find.byKey(const Key('app-lock-screen')), findsNothing);
       expect(find.text('Settings'), findsOneWidget);
       expect(lockGateway.authCalls, 2);
+
+      // Switching auto-lock delay to Immediately (0) locks right away on pause/resume.
+      final immediateChip = find.byKey(const Key('settings-lock-timeout-0'));
+      await tester.scrollUntilVisible(
+        immediateChip,
+        -250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(immediateChip);
+      await tester.pumpAndSettle();
+      expect(controller.appLockTimeoutMinutes, 0);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('app-lock-screen')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('app-lock-unlock-btn')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('app-lock-screen')), findsNothing);
+      expect(lockGateway.authCalls, 3);
     });
   });
 }

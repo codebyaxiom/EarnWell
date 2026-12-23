@@ -118,6 +118,9 @@ class _ReconcileBalanceSheetState extends State<_ReconcileBalanceSheet> {
         widget.parentMessenger.showSnackBar(
           SnackBar(
             content: Text(msg),
+            duration: const Duration(seconds: 5),
+            persist: false,
+            showCloseIcon: true,
             action: SnackBarAction(
               label: 'Undo',
               onPressed: () {

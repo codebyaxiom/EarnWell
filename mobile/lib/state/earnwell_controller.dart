@@ -94,6 +94,9 @@ class EarnWellController extends ChangeNotifier {
   static const String _prefThemeModeKey = 'earnwell_theme_mode';
   static const String _prefHideAmountsKey = 'earnwell_hide_amounts';
   static const String _prefAppLockKey = 'earnwell_app_lock_enabled';
+  static const String _prefAppLockTimeoutKey =
+      'earnwell_app_lock_timeout_minutes';
+  static const List<int> appLockTimeoutOptions = <int>[0, 1, 5, 10, 15];
   static const String _prefLastOverspendKey = 'earnwell_last_overspend_alert_ymd';
   static const String _prefNotifBillsKey = 'earnwell_notif_bills';
   static const String _prefNotifPaydayKey = 'earnwell_notif_payday';
@@ -137,6 +140,7 @@ class EarnWellController extends ChangeNotifier {
   ThemeMode themeMode = ThemeMode.dark;
   bool hideAmounts = false;
   bool appLockEnabled = false;
+  int appLockTimeoutMinutes = 5;
   NotificationPreferences notificationPrefs = const NotificationPreferences();
   String? lastOverspendAlertYmd;
 
@@ -254,6 +258,11 @@ class EarnWellController extends ChangeNotifier {
       themeMode = savedTheme == 'light' ? ThemeMode.light : ThemeMode.dark;
       hideAmounts = _prefs!.getBool(_prefHideAmountsKey) ?? false;
       appLockEnabled = _prefs!.getBool(_prefAppLockKey) ?? false;
+      final savedLockTimeout = _prefs!.getInt(_prefAppLockTimeoutKey);
+      appLockTimeoutMinutes = (savedLockTimeout != null &&
+              appLockTimeoutOptions.contains(savedLockTimeout))
+          ? savedLockTimeout
+          : 5;
       lastOverspendAlertYmd = _prefs!.getString(_prefLastOverspendKey);
       notificationPrefs = NotificationPreferences(
         billRemindersEnabled: _prefs!.getBool(_prefNotifBillsKey) ?? true,
@@ -1069,6 +1078,15 @@ class EarnWellController extends ChangeNotifier {
     await _prefs!.setBool(_prefAppLockKey, true);
     notifyListeners();
     return (ok: true, message: 'Biometric / PIN app lock enabled.');
+  }
+
+  Future<void> setAppLockTimeoutMinutes(int minutes) async {
+    final normalized =
+        appLockTimeoutOptions.contains(minutes) ? minutes : 5;
+    appLockTimeoutMinutes = normalized;
+    _prefs ??= await SharedPreferences.getInstance();
+    await _prefs!.setInt(_prefAppLockTimeoutKey, normalized);
+    notifyListeners();
   }
 
   Future<bool> authenticateAppUnlock() {

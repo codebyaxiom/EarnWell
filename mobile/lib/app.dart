@@ -23,9 +23,11 @@ class EarnWellApp extends StatefulWidget {
   const EarnWellApp({
     super.key,
     this.controller,
+    this.clockProvider,
   });
 
   final EarnWellController? controller;
+  final DateTime Function()? clockProvider;
 
   @override
   State<EarnWellApp> createState() => _EarnWellAppState();
@@ -40,6 +42,9 @@ class _EarnWellAppState extends State<EarnWellApp>
   bool _isLocked = false;
   bool _isAuthenticating = false;
   bool _checkedInitialLock = false;
+  DateTime? _backgroundedAt;
+
+  DateTime _now() => widget.clockProvider?.call() ?? DateTime.now();
 
   @override
   void initState() {
@@ -73,6 +78,13 @@ class _EarnWellAppState extends State<EarnWellApp>
     if (_controller.isInitialized && !_checkedInitialLock) {
       _applyInitialLockIfNeeded();
     }
+    if (!_controller.appLockEnabled &&
+        (_isLocked || _backgroundedAt != null)) {
+      _backgroundedAt = null;
+      if (_isLocked && mounted) {
+        setState(() => _isLocked = false);
+      }
+    }
   }
 
   void _applyInitialLockIfNeeded() {
@@ -84,12 +96,25 @@ class _EarnWellAppState extends State<EarnWellApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused &&
-        _controller.appLockEnabled &&
-        !_isAuthenticating &&
-        !_isLocked &&
-        mounted) {
-      setState(() => _isLocked = true);
+    if (!_controller.appLockEnabled || _isAuthenticating || !mounted) {
+      return;
+    }
+    if (state == AppLifecycleState.paused) {
+      if (_isLocked) return;
+      if (_controller.appLockTimeoutMinutes <= 0) {
+        _backgroundedAt = null;
+        setState(() => _isLocked = true);
+      } else {
+        _backgroundedAt ??= _now();
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      final leftAt = _backgroundedAt;
+      _backgroundedAt = null;
+      if (leftAt == null || _isLocked) return;
+      final elapsed = _now().difference(leftAt);
+      if (elapsed >= Duration(minutes: _controller.appLockTimeoutMinutes)) {
+        setState(() => _isLocked = true);
+      }
     }
   }
 
@@ -99,6 +124,7 @@ class _EarnWellAppState extends State<EarnWellApp>
     try {
       final ok = await _controller.authenticateAppUnlock();
       if (ok && mounted) {
+        _backgroundedAt = null;
         setState(() => _isLocked = false);
       }
     } finally {

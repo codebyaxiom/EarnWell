@@ -96,6 +96,20 @@ abstract final class EarnWellTheme {
           borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
         ),
       ),
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: EarnWellColors.darkSurfaceElevated,
+        contentTextStyle: const TextStyle(
+          color: EarnWellColors.darkTextPrimary,
+          fontSize: 14,
+        ),
+        actionTextColor: EarnWellColors.emerald,
+        closeIconColor: EarnWellColors.darkTextSecondary,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: const BorderSide(color: EarnWellColors.darkBorder),
+        ),
+      ),
       dividerTheme: const DividerThemeData(
         color: EarnWellColors.darkBorder,
         thickness: 1,
@@ -182,6 +196,19 @@ abstract final class EarnWellTheme {
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: EarnWellColors.lightTextPrimary,
+        contentTextStyle: const TextStyle(
+          color: Colors.white,
+          fontSize: 14,
+        ),
+        actionTextColor: EarnWellColors.emerald,
+        closeIconColor: const Color(0xFFCBD5E1),
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
         ),
       ),
       dividerTheme: const DividerThemeData(

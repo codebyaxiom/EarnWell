@@ -781,6 +781,9 @@ class _TodayScreenState extends State<TodayScreen> {
                           messenger.showSnackBar(
                             SnackBar(
                               content: Text('Removed $label ($formatted)'),
+                              duration: const Duration(seconds: 5),
+                              persist: false,
+                              showCloseIcon: true,
                               action: SnackBarAction(
                                 label: 'Undo',
                                 onPressed: () =>

@@ -141,24 +141,66 @@ class SettingsScreen extends StatelessWidget {
                       horizontal: 14,
                       vertical: 6,
                     ),
-                    child: SwitchListTile(
-                      key: const Key('settings-app-lock-switch'),
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Biometric / PIN app lock'),
-                      subtitle: const Text(
-                        'Locks EarnWell whenever you leave the app.',
-                      ),
-                      value: controller.appLockEnabled,
-                      onChanged: (next) async {
-                        final messenger = ScaffoldMessenger.of(context);
-                        final res = await controller.setAppLockEnabled(next);
-                        messenger.clearSnackBars();
-                        if (res.message != null) {
-                          messenger.showSnackBar(
-                            SnackBar(content: Text(res.message!)),
-                          );
-                        }
-                      },
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        SwitchListTile(
+                          key: const Key('settings-app-lock-switch'),
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Biometric / PIN app lock'),
+                          subtitle: Text(
+                            controller.appLockTimeoutMinutes == 0
+                                ? 'Locks immediately when you leave the app.'
+                                : 'Locks after ${controller.appLockTimeoutMinutes} min away from the app.',
+                          ),
+                          value: controller.appLockEnabled,
+                          onChanged: (next) async {
+                            final messenger = ScaffoldMessenger.of(context);
+                            final res =
+                                await controller.setAppLockEnabled(next);
+                            messenger.clearSnackBars();
+                            if (res.message != null) {
+                              messenger.showSnackBar(
+                                SnackBar(content: Text(res.message!)),
+                              );
+                            }
+                          },
+                        ),
+                        if (controller.appLockEnabled) ...<Widget>[
+                          const Divider(height: 12),
+                          Text(
+                            'Auto-lock delay',
+                            style: Theme.of(context)
+                                .textTheme
+                                .labelMedium
+                                ?.copyWith(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
+                                ),
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: EarnWellController.appLockTimeoutOptions
+                                .map((minutes) {
+                              final label = minutes == 0
+                                  ? 'Immediately'
+                                  : '$minutes min';
+                              return ChoiceChip(
+                                key: Key('settings-lock-timeout-$minutes'),
+                                label: Text(label),
+                                selected:
+                                    controller.appLockTimeoutMinutes == minutes,
+                                onSelected: (_) => controller
+                                    .setAppLockTimeoutMinutes(minutes),
+                              );
+                            }).toList(growable: false),
+                          ),
+                          const SizedBox(height: 6),
+                        ],
+                      ],
                     ),
                   ),
                 ),
