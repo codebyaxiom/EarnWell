@@ -4,6 +4,43 @@
 /// regardless of the host device's local timezone or DST rules.
 abstract final class TimeManila {
   static const Duration manilaOffset = Duration(hours: 8);
+  static const List<String> _shortMonths = <String>[
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+
+  /// Formats a `YYYY-MM-DD` date as `Jan 7` (or `Jan 7, 2027` if [includeYear]).
+  static String formatShortYmd(String ymd, {bool includeYear = false}) {
+    final parsed = _parseStrictYmd(ymd);
+    final month = _shortMonths[parsed.month - 1];
+    return includeYear
+        ? '$month ${parsed.day}, ${parsed.year}'
+        : '$month ${parsed.day}';
+  }
+
+  /// Converts a strict `YYYY-MM-DD` string into a local calendar [DateTime].
+  static DateTime toDateTime(String ymd) {
+    final parsed = _parseStrictYmd(ymd);
+    return DateTime(parsed.year, parsed.month, parsed.day);
+  }
+
+  /// Formats a [DateTime]'s calendar date fields as `YYYY-MM-DD`.
+  static String fromDateTime(DateTime dt) {
+    final year = dt.year.toString().padLeft(4, '0');
+    final month = dt.month.toString().padLeft(2, '0');
+    final day = dt.day.toString().padLeft(2, '0');
+    return '$year-$month-$day';
+  }
 
   /// Returns the current Asia/Manila wall-clock timestamp represented as a
   /// UTC [DateTime] instance containing Manila calendar/time fields.

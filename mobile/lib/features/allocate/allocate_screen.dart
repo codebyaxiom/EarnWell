@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/earnwell_theme.dart';
 import '../../core/utils/currency_formatter.dart';
+import '../../core/utils/time_manila.dart';
 import '../../domain/models/budget_models.dart';
 import '../../state/earnwell_controller.dart';
 import 'payday_wizard_sheet.dart';
@@ -20,6 +21,7 @@ class AllocateScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cycle = controller.activeCycle;
+    final snapshot = controller.dailySnapshot;
     final currency = controller.currencyCode;
     final hide = controller.hideAmounts;
     final manualItems = controller.manualBillsAndLoans;
@@ -27,6 +29,22 @@ class AllocateScreen extends StatelessWidget {
     final activeFlexibleLoans = controller.activeFlexibleLoans;
     final freedMonthlyCentavos = controller.freedMonthlyLoanCentavos;
     final payslipItems = controller.payslipDeductions;
+
+    final rawNeedsLeft = (cycle != null && snapshot != null)
+        ? snapshot.needsBudgetCentavos -
+            snapshot.needsSpentBeforeTodayCentavos -
+            snapshot.needsSpentTodayCentavos
+        : (cycle?.needsBudgetCentavos ?? 0);
+    final liveFunLeft = snapshot?.funRemainingCentavos ??
+        (cycle?.funBudgetCentavos ?? 0);
+    final actualSaved =
+        controller.insightsSnapshot.selectedCycle?.actualSavedCentavos ?? 0;
+    final unassignedPool = cycle?.unassignedSavingsCentavos ?? 0;
+    final savingsSubtitle = unassignedPool > 0
+        ? '${CurrencyFormatter.formatCentavos(unassignedPool, currencyCode: currency, hideAmounts: hide)} in pool'
+        : ((cycle?.savingsBudgetCentavos ?? 0) > 0
+            ? 'of ${CurrencyFormatter.formatCentavos(cycle!.savingsBudgetCentavos, currencyCode: currency, hideAmounts: hide)} planned'
+            : 'Manual savings');
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
@@ -41,6 +59,7 @@ class AllocateScreen extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: <Widget>[
                     Expanded(
@@ -53,6 +72,16 @@ class AllocateScreen extends StatelessWidget {
                               fontWeight: FontWeight.w700,
                             ),
                           ),
+                          if (cycle != null && snapshot != null) ...<Widget>[
+                            const SizedBox(height: 2),
+                            Text(
+                              'Until ${TimeManila.formatShortYmd(cycle.nextPaydayDate, includeYear: true)} · ${snapshot.daysRemainingInclusive} days left',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
                           const SizedBox(height: 2),
                           Text(
                             cycle != null
@@ -65,6 +94,18 @@ class AllocateScreen extends StatelessWidget {
                         ],
                       ),
                     ),
+                    if (cycle != null) ...<Widget>[
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        key: const Key('allocate-edit-cycle-btn'),
+                        onPressed: () => showEditCycleSheet(context, controller),
+                        icon: const Icon(Icons.edit_outlined, size: 16),
+                        label: const Text('Edit'),
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
                 if (cycle != null) ...<Widget>[
@@ -75,11 +116,15 @@ class AllocateScreen extends StatelessWidget {
                         child: _AllocationMetricTile(
                           label: 'Needs (${cycle.needsPct}%)',
                           value: CurrencyFormatter.formatCentavos(
-                            cycle.needsBudgetCentavos,
+                            rawNeedsLeft,
                             currencyCode: currency,
                             hideAmounts: hide,
                           ),
-                          accent: EarnWellColors.emerald,
+                          subtitle:
+                              'of ${CurrencyFormatter.formatCentavos(cycle.needsBudgetCentavos, currencyCode: currency, hideAmounts: hide)} budget',
+                          accent: rawNeedsLeft < 0
+                              ? EarnWellColors.rose
+                              : EarnWellColors.emerald,
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -87,11 +132,15 @@ class AllocateScreen extends StatelessWidget {
                         child: _AllocationMetricTile(
                           label: 'Fun money',
                           value: CurrencyFormatter.formatCentavos(
-                            cycle.funBudgetCentavos,
+                            liveFunLeft,
                             currencyCode: currency,
                             hideAmounts: hide,
                           ),
-                          accent: EarnWellColors.indigo,
+                          subtitle:
+                              'of ${CurrencyFormatter.formatCentavos(cycle.funBudgetCentavos, currencyCode: currency, hideAmounts: hide)} budget',
+                          accent: liveFunLeft < 0
+                              ? EarnWellColors.rose
+                              : EarnWellColors.indigo,
                         ),
                       ),
                     ],
@@ -107,18 +156,23 @@ class AllocateScreen extends StatelessWidget {
                             currencyCode: currency,
                             hideAmounts: hide,
                           ),
+                          subtitle: cycle.bucketBudgetCentavos == 0
+                              ? 'Manual via Goals tab'
+                              : 'Allocated this cycle',
                           accent: EarnWellColors.amber,
                         ),
                       ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: _AllocationMetricTile(
+                          key: const Key('allocate-savings-tile'),
                           label: 'Savings (${cycle.savingsPct}%)',
                           value: CurrencyFormatter.formatCentavos(
-                            cycle.savingsBudgetCentavos,
+                            actualSaved,
                             currencyCode: currency,
                             hideAmounts: hide,
                           ),
+                          subtitle: savingsSubtitle,
                           accent: EarnWellColors.emerald,
                         ),
                       ),
@@ -383,14 +437,17 @@ class AllocateScreen extends StatelessWidget {
 
 class _AllocationMetricTile extends StatelessWidget {
   const _AllocationMetricTile({
+    super.key,
     required this.label,
     required this.value,
     required this.accent,
+    this.subtitle,
   });
 
   final String label;
   final String value;
   final Color accent;
+  final String? subtitle;
 
   @override
   Widget build(BuildContext context) {
@@ -421,6 +478,18 @@ class _AllocationMetricTile extends StatelessWidget {
               ),
             ),
           ),
+          if (subtitle != null) ...<Widget>[
+            const SizedBox(height: 2),
+            Text(
+              subtitle!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontSize: 11,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
         ],
       ),
     );

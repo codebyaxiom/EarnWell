@@ -63,12 +63,19 @@ android {
         }
     }
 
+    val isReleaseTaskRequested = gradle.startParameter.taskNames.any {
+        it.contains("Release", ignoreCase = true)
+    }
+    if (isReleaseTaskRequested && !hasReleaseSigning) {
+        throw GradleException(
+            "Release signing keystore is required. Provide mobile/android/key.properties or EARNWELL_KEYSTORE_* env vars."
+        )
+    }
+
     buildTypes {
         release {
-            signingConfig = if (hasReleaseSigning) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
             }
         }
     }

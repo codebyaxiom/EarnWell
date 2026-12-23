@@ -333,6 +333,11 @@ void main() {
 
     // Water Bill (due day 5) should not show in Today's due-soon bills during Dec 15..30.
     expect(find.text('Water Bill'), findsNothing);
+    await tester.scrollUntilVisible(
+      find.text('GLoan Final'),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('GLoan Final'), findsOneWidget);
 
     await tapVisible(tester, find.byKey(const Key('nav-allocate')));

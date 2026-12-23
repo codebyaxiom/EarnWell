@@ -10,6 +10,7 @@ import 'data/db/earnwell_database.dart';
 import 'data/repositories/budget_repository.dart';
 import 'features/allocate/allocate_screen.dart';
 import 'features/goals/goals_screen.dart';
+import 'features/help/how_it_works_sheet.dart';
 import 'features/insights/insights_screen.dart';
 import 'features/onboarding/onboarding_screen.dart';
 import 'features/quick_add/quick_add_sheet.dart';
@@ -239,6 +240,12 @@ class _EarnWellAppState extends State<EarnWellApp>
             ),
             actions: <Widget>[
               IconButton(
+                key: const Key('open-help-btn'),
+                tooltip: 'How EarnWell works',
+                onPressed: () => showHowItWorksSheet(homeContext),
+                icon: const Icon(Icons.help_outline_rounded),
+              ),
+              IconButton(
                 key: const Key('toggle-hide-amounts'),
                 tooltip: hide ? 'Show amounts' : 'Hide amounts',
                 onPressed: _controller.toggleHideAmounts,
@@ -404,26 +411,31 @@ class _BottomNavItem extends StatelessWidget {
         : theme.colorScheme.onSurfaceVariant;
 
     return Expanded(
-      child: InkWell(
-        onTap: onTap,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: <Widget>[
-            Icon(selected ? activeIcon : icon, color: color, size: 22),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                color: selected
-                    ? theme.colorScheme.onSurface
-                    : theme.colorScheme.onSurfaceVariant,
+      child: Semantics(
+        selected: selected,
+        button: true,
+        label: label,
+        child: InkWell(
+          onTap: onTap,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              Icon(selected ? activeIcon : icon, color: color, size: 22),
+              const SizedBox(height: 4),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: selected
+                      ? theme.colorScheme.onSurface
+                      : theme.colorScheme.onSurfaceVariant,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

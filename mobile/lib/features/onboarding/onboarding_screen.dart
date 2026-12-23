@@ -327,6 +327,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   children: <Widget>[
                     IconButton(
                       key: const Key('onboarding-days-minus'),
+                      tooltip: 'Decrease days until payday',
                       onPressed: _daysUntilPayday > 1
                           ? () => setState(() => _daysUntilPayday--)
                           : null,
@@ -342,6 +343,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     ),
                     IconButton(
                       key: const Key('onboarding-days-plus'),
+                      tooltip: 'Increase days until payday',
                       onPressed: _daysUntilPayday < 60
                           ? () => setState(() => _daysUntilPayday++)
                           : null,

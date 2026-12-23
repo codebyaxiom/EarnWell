@@ -45,6 +45,23 @@ Future<void> showPaydayWizardSheet(
   );
 }
 
+/// Opens the sheet to edit the active payday cycle (next payday date, net pay,
+/// bills reserved, and split ratio) without deleting logged expenses.
+Future<void> showEditCycleSheet(
+  BuildContext context,
+  EarnWellController controller,
+) async {
+  final messenger = ScaffoldMessenger.of(context);
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (_) => _EditCycleSheet(
+      controller: controller,
+      parentMessenger: messenger,
+    ),
+  );
+}
+
 /// Opens the Mid-Cycle Extra Income mini-allocator sheet.
 Future<void> showExtraIncomeSheet(
   BuildContext context,
@@ -107,6 +124,7 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
   int _wantsPct = 30;
   int _savingsPct = 20;
   int _funWantsPct = 100;
+  bool _showCustomSplit = false;
 
   late LeftoverStrategy _leftoverStrategy;
   String? _selectedLeftoverLoanId;
@@ -476,46 +494,81 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
               ],
             ),
             const SizedBox(height: 10),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: <Widget>[
-                Text(
-                  'Days until next payday',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
+            Builder(
+              builder: (pickerContext) {
+                final startYmd = widget.controller.todayYmd;
+                final nextPaydayYmd =
+                    TimeManila.addDaysToYmd(startYmd, _daysUntilPayday);
+                final formattedNext = TimeManila.formatShortYmd(
+                  nextPaydayYmd,
+                  includeYear: true,
+                );
+                return Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
                   ),
-                ),
-                Row(
-                  children: <Widget>[
-                    IconButton(
-                      onPressed: _daysUntilPayday > 1
-                          ? () => setState(() {
-                                _daysUntilPayday--;
-                                _recomputeSmartManualSelection();
-                              })
-                          : null,
-                      icon: const Icon(Icons.remove_circle_outline_rounded),
-                    ),
-                    Text(
-                      '$_daysUntilPayday d',
-                      style: EarnWellTheme.tabularStyle(
-                        theme.textTheme.titleSmall!.copyWith(
-                          fontWeight: FontWeight.w700,
+                  decoration: BoxDecoration(
+                    color: theme.scaffoldBackgroundColor,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: theme.colorScheme.outline),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              'Next payday date',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '$formattedNext ($_daysUntilPayday days)',
+                              style: EarnWellTheme.tabularStyle(
+                                theme.textTheme.bodyMedium!.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ),
-                    IconButton(
-                      onPressed: _daysUntilPayday < 60
-                          ? () => setState(() {
-                                _daysUntilPayday++;
-                                _recomputeSmartManualSelection();
-                              })
-                          : null,
-                      icon: const Icon(Icons.add_circle_outline_rounded),
-                    ),
-                  ],
-                ),
-              ],
+                      OutlinedButton.icon(
+                        key: const Key('payday-date-picker-btn'),
+                        onPressed: () async {
+                          final todayDt = TimeManila.toDateTime(startYmd);
+                          final currentDt =
+                              TimeManila.toDateTime(nextPaydayYmd);
+                          final picked = await showDatePicker(
+                            context: pickerContext,
+                            initialDate: currentDt.isAfter(todayDt)
+                                ? currentDt
+                                : todayDt.add(const Duration(days: 1)),
+                            firstDate: todayDt.add(const Duration(days: 1)),
+                            lastDate: todayDt.add(const Duration(days: 90)),
+                          );
+                          if (picked != null && mounted) {
+                            final pickedYmd = TimeManila.fromDateTime(picked);
+                            final delta =
+                                TimeManila.daysBetweenYmd(startYmd, pickedYmd);
+                            setState(() {
+                              _daysUntilPayday = delta.clamp(1, 90);
+                              _recomputeSmartManualSelection();
+                            });
+                          }
+                        },
+                        icon: const Icon(Icons.calendar_today_outlined, size: 16),
+                        label: const Text('Pick date'),
+                      ),
+                    ],
+                  ),
+                );
+              },
             ),
             if (widget.controller.manualBillsAndLoans
                 .any((i) => i.isActive)) ...<Widget>[
@@ -625,7 +678,7 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
             ],
             const SizedBox(height: 12),
             Text(
-              '50 / 30 / 20 split ratio',
+              'Split ratio (Needs / Fun / Savings)',
               style: theme.textTheme.labelLarge?.copyWith(
                 fontWeight: FontWeight.w600,
               ),
@@ -633,11 +686,16 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
             const SizedBox(height: 6),
             Wrap(
               spacing: 8,
+              runSpacing: 6,
               children: <Widget>[
                 ChoiceChip(
                   label: const Text('50 / 30 / 20'),
-                  selected: _needsPct == 50 && _wantsPct == 30 && _savingsPct == 20,
+                  selected: !_showCustomSplit &&
+                      _needsPct == 50 &&
+                      _wantsPct == 30 &&
+                      _savingsPct == 20,
                   onSelected: (_) => setState(() {
+                    _showCustomSplit = false;
                     _needsPct = 50;
                     _wantsPct = 30;
                     _savingsPct = 20;
@@ -645,8 +703,12 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
                 ),
                 ChoiceChip(
                   label: const Text('60 / 20 / 20'),
-                  selected: _needsPct == 60 && _wantsPct == 20 && _savingsPct == 20,
+                  selected: !_showCustomSplit &&
+                      _needsPct == 60 &&
+                      _wantsPct == 20 &&
+                      _savingsPct == 20,
                   onSelected: (_) => setState(() {
+                    _showCustomSplit = false;
                     _needsPct = 60;
                     _wantsPct = 20;
                     _savingsPct = 20;
@@ -654,15 +716,52 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
                 ),
                 ChoiceChip(
                   label: const Text('40 / 30 / 30'),
-                  selected: _needsPct == 40 && _wantsPct == 30 && _savingsPct == 30,
+                  selected: !_showCustomSplit &&
+                      _needsPct == 40 &&
+                      _wantsPct == 30 &&
+                      _savingsPct == 30,
                   onSelected: (_) => setState(() {
+                    _showCustomSplit = false;
                     _needsPct = 40;
                     _wantsPct = 30;
                     _savingsPct = 30;
                   }),
                 ),
+                ChoiceChip(
+                  key: const Key('split-preset-manual'),
+                  label: const Text('70 / 30 / 0 (Manual)'),
+                  selected: !_showCustomSplit &&
+                      _needsPct == 70 &&
+                      _wantsPct == 30 &&
+                      _savingsPct == 0,
+                  onSelected: (_) => setState(() {
+                    _showCustomSplit = false;
+                    _needsPct = 70;
+                    _wantsPct = 30;
+                    _savingsPct = 0;
+                  }),
+                ),
+                ChoiceChip(
+                  key: const Key('split-preset-custom'),
+                  label: const Text('Custom'),
+                  selected: _showCustomSplit,
+                  onSelected: (_) =>
+                      setState(() => _showCustomSplit = !_showCustomSplit),
+                ),
               ],
             ),
+            if (_showCustomSplit) ...<Widget>[
+              const SizedBox(height: 10),
+              _CustomSplitSliders(
+                needsPct: _needsPct,
+                wantsPct: _wantsPct,
+                onChanged: (needs, wants) => setState(() {
+                  _needsPct = needs;
+                  _wantsPct = wants;
+                  _savingsPct = 100 - needs - wants;
+                }),
+              ),
+            ],
             const SizedBox(height: 10),
             Text(
               'Wants split (Fun vs Bucket list)',
@@ -812,6 +911,524 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   child: Text(
                     _isSaving ? 'Applying split...' : 'Confirm payday split',
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CustomSplitSliders extends StatelessWidget {
+  const _CustomSplitSliders({
+    required this.needsPct,
+    required this.wantsPct,
+    required this.onChanged,
+  });
+
+  final int needsPct;
+  final int wantsPct;
+  final void Function(int needs, int wants) onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final savingsPct = 100 - needsPct - wantsPct;
+    final maxWants = (100 - needsPct).clamp(0, 100);
+    final clampedWants = wantsPct.clamp(0, maxWants);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: theme.scaffoldBackgroundColor,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: theme.colorScheme.outline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            'Needs: $needsPct%',
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontWeight: FontWeight.w600,
+              color: EarnWellColors.emerald,
+            ),
+          ),
+          Slider(
+            value: needsPct.toDouble(),
+            min: 0,
+            max: 100,
+            divisions: 20,
+            label: '$needsPct%',
+            onChanged: (v) {
+              final nextNeeds = (v / 5).round() * 5;
+              final nextWants = min(wantsPct, 100 - nextNeeds);
+              onChanged(nextNeeds, nextWants);
+            },
+          ),
+          Text(
+            'Wants / Fun: $clampedWants%',
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontWeight: FontWeight.w600,
+              color: EarnWellColors.indigo,
+            ),
+          ),
+          Slider(
+            value: clampedWants.toDouble(),
+            min: 0,
+            max: maxWants == 0 ? 5 : maxWants.toDouble(),
+            divisions: maxWants == 0 ? 1 : (maxWants ~/ 5),
+            label: '$clampedWants%',
+            onChanged: maxWants == 0
+                ? null
+                : (v) {
+                    final nextWants =
+                        ((v / 5).round() * 5).clamp(0, maxWants);
+                    onChanged(needsPct, nextWants);
+                  },
+          ),
+          Text(
+            'Savings: $savingsPct%',
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontWeight: FontWeight.w700,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EditCycleSheet extends StatefulWidget {
+  const _EditCycleSheet({
+    required this.controller,
+    required this.parentMessenger,
+  });
+
+  final EarnWellController controller;
+  final ScaffoldMessengerState parentMessenger;
+
+  @override
+  State<_EditCycleSheet> createState() => _EditCycleSheetState();
+}
+
+class _EditCycleSheetState extends State<_EditCycleSheet> {
+  final TextEditingController _netController = TextEditingController();
+  final TextEditingController _billsController = TextEditingController();
+
+  late String _nextPaydayDate;
+  late int _needsPct;
+  late int _wantsPct;
+  late int _savingsPct;
+  bool _showCustomSplit = false;
+  bool _isSaving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    final cycle = widget.controller.activeCycle!;
+    _nextPaydayDate = cycle.nextPaydayDate;
+    _netController.text = _formatInput(cycle.netIncomeCentavos);
+    _billsController.text = _formatInput(cycle.billsReservedCentavos);
+    _needsPct = cycle.needsPct;
+    _wantsPct = cycle.wantsPct;
+    _savingsPct = cycle.savingsPct;
+    final matchesPreset =
+        (_needsPct == 50 && _wantsPct == 30 && _savingsPct == 20) ||
+            (_needsPct == 60 && _wantsPct == 20 && _savingsPct == 20) ||
+            (_needsPct == 70 && _wantsPct == 30 && _savingsPct == 0);
+    _showCustomSplit = !matchesPreset;
+  }
+
+  String _formatInput(int centavos) =>
+      (centavos / 100).toStringAsFixed(centavos % 100 == 0 ? 0 : 2);
+
+  @override
+  void dispose() {
+    _netController.dispose();
+    _billsController.dispose();
+    super.dispose();
+  }
+
+  int get _netCentavos => CurrencyFormatter.parseCentavos(_netController.text) ?? 0;
+  int get _billsCentavos =>
+      CurrencyFormatter.parseCentavos(_billsController.text) ?? 0;
+
+  int get _activeManualBillsTotal => widget.controller.manualBillsAndLoans
+      .where((i) => i.isActive)
+      .fold<int>(0, (sum, i) => sum + i.amountCentavos);
+
+  int get _daysLeft {
+    final raw =
+        TimeManila.daysBetweenYmd(widget.controller.todayYmd, _nextPaydayDate);
+    return raw < 1 ? 1 : raw;
+  }
+
+  ({int needs, int wants, int savings}) _previewSplit() {
+    final remainder = max(0, _netCentavos - _billsCentavos);
+    var needs = (remainder * _needsPct) ~/ 100;
+    var wants = (remainder * _wantsPct) ~/ 100;
+    var savings = (remainder * _savingsPct) ~/ 100;
+    var rem = remainder - (needs + wants + savings);
+    while (rem > 0) {
+      if (_needsPct > 0) {
+        needs++;
+        rem--;
+        if (rem == 0) break;
+      }
+      if (_wantsPct > 0) {
+        wants++;
+        rem--;
+        if (rem == 0) break;
+      }
+      if (_savingsPct > 0) {
+        savings++;
+        rem--;
+      }
+    }
+    return (needs: needs, wants: wants, savings: savings);
+  }
+
+  Future<void> _save() async {
+    if (_netCentavos <= 0) {
+      setState(() => _error = 'Enter a net salary greater than zero.');
+      return;
+    }
+    if (_isSaving) return;
+    setState(() {
+      _isSaving = true;
+      _error = null;
+    });
+    try {
+      await widget.controller.updateActiveCycleDetails(
+        nextPaydayDate: _nextPaydayDate,
+        netIncomeCentavos: _netCentavos,
+        billsReservedCentavos: _billsCentavos,
+        needsPct: _needsPct,
+        wantsPct: _wantsPct,
+        savingsPct: _savingsPct,
+      );
+      if (mounted) {
+        Navigator.of(context).pop();
+      }
+      widget.parentMessenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Updated cycle until ${TimeManila.formatShortYmd(_nextPaydayDate, includeYear: true)} ($_daysLeft days left).',
+          ),
+        ),
+      );
+    } catch (err) {
+      if (mounted) {
+        setState(() => _error = err.toString());
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isSaving = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final currency = widget.controller.currencyCode;
+    final symbol = CurrencyFormatter.symbolFor(currency);
+    final split = _previewSplit();
+    final dailyLimit = split.needs ~/ _daysLeft;
+    final activeBillsTotal = _activeManualBillsTotal;
+    final showMatchBills =
+        activeBillsTotal > 0 && activeBillsTotal != _billsCentavos;
+
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          16,
+          20,
+          24 + MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.outline,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'Edit active cycle',
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Fix your next payday date, salary, bills, or split ratio without losing logged expenses.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 14),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: theme.scaffoldBackgroundColor,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: theme.colorScheme.outline),
+              ),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          'Next payday date',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${TimeManila.formatShortYmd(_nextPaydayDate, includeYear: true)} ($_daysLeft days left)',
+                          style: EarnWellTheme.tabularStyle(
+                            theme.textTheme.bodyMedium!.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    key: const Key('edit-cycle-date-picker-btn'),
+                    onPressed: () async {
+                      final todayDt =
+                          TimeManila.toDateTime(widget.controller.todayYmd);
+                      final currentDt = TimeManila.toDateTime(_nextPaydayDate);
+                      final picked = await showDatePicker(
+                        context: context,
+                        initialDate: currentDt.isAfter(todayDt)
+                            ? currentDt
+                            : todayDt.add(const Duration(days: 1)),
+                        firstDate: todayDt.add(const Duration(days: 1)),
+                        lastDate: todayDt.add(const Duration(days: 90)),
+                      );
+                      if (picked != null && mounted) {
+                        setState(
+                          () => _nextPaydayDate = TimeManila.fromDateTime(picked),
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.calendar_today_outlined, size: 16),
+                    label: const Text('Pick date'),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: <int>[7, 14, 15, 30].map((d) {
+                return ActionChip(
+                  key: Key('edit-cycle-days-$d'),
+                  label: Text('${d}d'),
+                  onPressed: () => setState(
+                    () => _nextPaydayDate = TimeManila.addDaysToYmd(
+                      widget.controller.todayYmd,
+                      d,
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('edit-cycle-net-input'),
+              controller: _netController,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              onChanged: (_) => setState(() => _error = null),
+              decoration: InputDecoration(
+                labelText: 'Net salary received',
+                prefixText: '$symbol ',
+                errorText: _error,
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('edit-cycle-bills-input'),
+              controller: _billsController,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                labelText: 'Bills set aside',
+                prefixText: '$symbol ',
+              ),
+            ),
+            if (showMatchBills) ...<Widget>[
+              const SizedBox(height: 6),
+              ActionChip(
+                key: const Key('edit-cycle-match-bills-chip'),
+                label: Text(
+                  'Match current bills (${CurrencyFormatter.formatCentavos(activeBillsTotal, currencyCode: currency)})',
+                ),
+                onPressed: () => setState(
+                  () => _billsController.text = _formatInput(activeBillsTotal),
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
+            Text(
+              'Split ratio (Needs / Fun / Savings)',
+              style: theme.textTheme.labelLarge?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: <Widget>[
+                ChoiceChip(
+                  label: const Text('50 / 30 / 20'),
+                  selected: !_showCustomSplit &&
+                      _needsPct == 50 &&
+                      _wantsPct == 30 &&
+                      _savingsPct == 20,
+                  onSelected: (_) => setState(() {
+                    _showCustomSplit = false;
+                    _needsPct = 50;
+                    _wantsPct = 30;
+                    _savingsPct = 20;
+                  }),
+                ),
+                ChoiceChip(
+                  label: const Text('60 / 20 / 20'),
+                  selected: !_showCustomSplit &&
+                      _needsPct == 60 &&
+                      _wantsPct == 20 &&
+                      _savingsPct == 20,
+                  onSelected: (_) => setState(() {
+                    _showCustomSplit = false;
+                    _needsPct = 60;
+                    _wantsPct = 20;
+                    _savingsPct = 20;
+                  }),
+                ),
+                ChoiceChip(
+                  key: const Key('edit-cycle-preset-manual'),
+                  label: const Text('70 / 30 / 0 (Manual)'),
+                  selected: !_showCustomSplit &&
+                      _needsPct == 70 &&
+                      _wantsPct == 30 &&
+                      _savingsPct == 0,
+                  onSelected: (_) => setState(() {
+                    _showCustomSplit = false;
+                    _needsPct = 70;
+                    _wantsPct = 30;
+                    _savingsPct = 0;
+                  }),
+                ),
+                ChoiceChip(
+                  label: const Text('Custom'),
+                  selected: _showCustomSplit,
+                  onSelected: (_) =>
+                      setState(() => _showCustomSplit = !_showCustomSplit),
+                ),
+              ],
+            ),
+            if (_showCustomSplit) ...<Widget>[
+              const SizedBox(height: 10),
+              _CustomSplitSliders(
+                needsPct: _needsPct,
+                wantsPct: _wantsPct,
+                onChanged: (needs, wants) => setState(() {
+                  _needsPct = needs;
+                  _wantsPct = wants;
+                  _savingsPct = 100 - needs - wants;
+                }),
+              ),
+            ],
+            const SizedBox(height: 14),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: theme.scaffoldBackgroundColor,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: theme.colorScheme.outline),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    'Updated preview',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  _WizardRow(
+                    label: 'Daily limit (÷ $_daysLeft days)',
+                    value:
+                        '${CurrencyFormatter.formatCentavos(dailyLimit, currencyCode: currency)} / day',
+                    accent: theme.colorScheme.primary,
+                  ),
+                  const SizedBox(height: 4),
+                  _WizardRow(
+                    label: 'Needs ($_needsPct%)',
+                    value: CurrencyFormatter.formatCentavos(
+                      split.needs,
+                      currencyCode: currency,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  _WizardRow(
+                    label: 'Fun / Wants ($_wantsPct%)',
+                    value: CurrencyFormatter.formatCentavos(
+                      split.wants,
+                      currencyCode: currency,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  _WizardRow(
+                    label: 'Savings ($_savingsPct%)',
+                    value: CurrencyFormatter.formatCentavos(
+                      split.savings,
+                      currencyCode: currency,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                key: const Key('edit-cycle-save-btn'),
+                onPressed: _isSaving ? null : _save,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  child: Text(
+                    _isSaving ? 'Saving...' : 'Save cycle changes',
                   ),
                 ),
               ),

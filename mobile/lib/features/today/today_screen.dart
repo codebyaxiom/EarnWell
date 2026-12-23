@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/earnwell_theme.dart';
 import '../../core/utils/currency_formatter.dart';
+import '../../core/utils/time_manila.dart';
 import '../../domain/engine/balance_reconciler.dart';
 import '../../domain/models/budget_models.dart';
 import '../../state/earnwell_controller.dart';
@@ -88,6 +89,13 @@ class _TodayScreenState extends State<TodayScreen> {
       (sum, e) => sum + e.amountCentavos,
     );
     final unpaidBills = controller.unpaidManualBillsInCycle;
+    final rawNeedsLeft = snapshot.needsBudgetCentavos -
+        snapshot.needsSpentBeforeTodayCentavos -
+        snapshot.needsSpentTodayCentavos;
+    final totalSpendableLeft = rawNeedsLeft + snapshot.funRemainingCentavos;
+    final nextPaydayLabel =
+        TimeManila.formatShortYmd(cycle.nextPaydayDate, includeYear: true);
+    final nextPaydayShort = TimeManila.formatShortYmd(cycle.nextPaydayDate);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
@@ -103,13 +111,24 @@ class _TodayScreenState extends State<TodayScreen> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: <Widget>[
                     Expanded(
-                      child: Text(
-                        cycle.cycleLabel,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelLarge?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                          fontWeight: FontWeight.w600,
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            cycle.cycleLabel,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            'Until $nextPaydayLabel',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     Container(
@@ -278,7 +297,7 @@ class _TodayScreenState extends State<TodayScreen> {
                     child: Column(
                       children: <Widget>[
                         _MathRow(
-                          label: 'Net pay',
+                          label: 'Salary received',
                           value: CurrencyFormatter.formatCentavos(
                             cycle.netIncomeCentavos,
                             currencyCode: currency,
@@ -305,7 +324,7 @@ class _TodayScreenState extends State<TodayScreen> {
                         ),
                         const SizedBox(height: 6),
                         _MathRow(
-                          label: 'Spent before today',
+                          label: 'Needs spent before today',
                           value: CurrencyFormatter.formatCentavos(
                             snapshot.needsSpentBeforeTodayCentavos,
                             currencyCode: currency,
@@ -314,7 +333,7 @@ class _TodayScreenState extends State<TodayScreen> {
                         ),
                         const SizedBox(height: 6),
                         _MathRow(
-                          label: 'Start-of-day balance',
+                          label: 'Needs left at start of today',
                           value: CurrencyFormatter.formatCentavos(
                             snapshot.needsAvailableStartOfDayCentavos,
                             currencyCode: currency,
@@ -324,7 +343,7 @@ class _TodayScreenState extends State<TodayScreen> {
                         const SizedBox(height: 6),
                         _MathRow(
                           label:
-                              'Daily limit (÷ ${snapshot.daysRemainingInclusive} days)',
+                              'Daily limit (÷ ${snapshot.daysRemainingInclusive}d until $nextPaydayShort)',
                           value: CurrencyFormatter.formatCentavos(
                             snapshot.dailyLimitCentavos,
                             currencyCode: currency,
@@ -333,7 +352,7 @@ class _TodayScreenState extends State<TodayScreen> {
                         ),
                         const SizedBox(height: 6),
                         _MathRow(
-                          label: 'Spent today',
+                          label: 'Needs spent today',
                           value: CurrencyFormatter.formatCentavos(
                             snapshot.needsSpentTodayCentavos,
                             currencyCode: currency,
@@ -342,7 +361,7 @@ class _TodayScreenState extends State<TodayScreen> {
                         ),
                         const SizedBox(height: 6),
                         _MathRow(
-                          label: 'Projected tomorrow',
+                          label: 'Tomorrow\'s estimate',
                           value: CurrencyFormatter.formatCentavos(
                             snapshot.tomorrowProjectedLimitCentavos,
                             currencyCode: currency,
@@ -405,6 +424,73 @@ class _TodayScreenState extends State<TodayScreen> {
             ),
           ),
         ],
+        const SizedBox(height: 12),
+        Card(
+          key: const Key('today-total-cash-card'),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            'Total spendable cash left',
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Needs ${CurrencyFormatter.formatCentavos(rawNeedsLeft, currencyCode: currency, hideAmounts: hide)} + Fun ${CurrencyFormatter.formatCentavos(snapshot.funRemainingCentavos, currencyCode: currency, hideAmounts: hide)}',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      CurrencyFormatter.formatCentavos(
+                        totalSpendableLeft,
+                        currencyCode: currency,
+                        hideAmounts: hide,
+                      ),
+                      key: const Key('today-total-cash-amount'),
+                      style: EarnWellTheme.tabularStyle(
+                        theme.textTheme.titleMedium!.copyWith(
+                          fontWeight: FontWeight.w800,
+                          color: totalSpendableLeft < 0
+                              ? EarnWellColors.rose
+                              : EarnWellColors.emerald,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.tonalIcon(
+                    key: const Key('today-reconcile-total-btn'),
+                    onPressed: () => showReconcileBalanceSheet(
+                      context,
+                      controller,
+                      initialBucket: ReconcileBucket.totalWallet,
+                    ),
+                    icon: const Icon(Icons.tune_rounded, size: 16),
+                    label: const Text('Reconcile cash'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
         const SizedBox(height: 12),
         Card(
           key: const Key('today-fun-money-card'),

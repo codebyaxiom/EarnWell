@@ -89,15 +89,27 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('today-hero-card')), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('today-hero-amount')),
+      -200,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(
       tester.widget<Text>(find.byKey(const Key('today-hero-amount'))).data,
       '₱400.00',
     );
+    await tester.scrollUntilVisible(
+      find.text('Rent'),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('Rent'), findsOneWidget);
 
     // Expand "See the math" breakdown.
-    await tester.ensureVisible(
+    await tester.scrollUntilVisible(
       find.byKey(const Key('today-see-math-toggle')),
+      -200,
+      scrollable: find.byType(Scrollable).first,
     );
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('today-see-math-toggle')));
@@ -108,7 +120,11 @@ void main() {
     // Mark Rent paid on Due-Soon strip.
     final rentBill = controller.unpaidManualBillsInCycle.single;
     final markPaidFinder = find.byKey(Key('mark-paid-${rentBill.id}'));
-    await tester.ensureVisible(markPaidFinder);
+    await tester.scrollUntilVisible(
+      markPaidFinder,
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
     await tester.tap(markPaidFinder);
     await tester.pumpAndSettle();
@@ -144,6 +160,11 @@ void main() {
     expect(
       tester.widget<Text>(find.byKey(const Key('today-hero-amount'))).data,
       '₱220.00',
+    );
+    await tester.scrollUntilVisible(
+      find.text('Jollibee'),
+      150,
+      scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('Jollibee'), findsOneWidget);
   });
@@ -199,6 +220,11 @@ void main() {
       tester.widget<Text>(find.byKey(const Key('today-hero-amount'))).data,
       '₱220.00',
     );
+    await tester.scrollUntilVisible(
+      find.text('Jollibee'),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('Jollibee'), findsOneWidget);
 
     final expense = controller.todayExpenses.single;
@@ -208,6 +234,11 @@ void main() {
     await tester.tap(deleteFinder);
     await tester.pumpAndSettle();
 
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('today-hero-amount')),
+      -200,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(
       tester.widget<Text>(find.byKey(const Key('today-hero-amount'))).data,
       '₱400.00',
@@ -221,6 +252,11 @@ void main() {
     expect(
       tester.widget<Text>(find.byKey(const Key('today-hero-amount'))).data,
       '₱220.00',
+    );
+    await tester.scrollUntilVisible(
+      find.text('Jollibee'),
+      150,
+      scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('Jollibee'), findsOneWidget);
   });
@@ -256,7 +292,7 @@ void main() {
     await tester.tap(find.byKey(const Key('today-see-math-toggle')));
     await tester.pumpAndSettle();
 
-    expect(find.text('Net pay'), findsOneWidget);
+    expect(find.text('Salary received'), findsOneWidget);
     expect(find.text('₱5,000.00'), findsOneWidget);
     expect(find.text('Bills set aside'), findsOneWidget);
     expect(find.text('₱6,500.00'), findsOneWidget);

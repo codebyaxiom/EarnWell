@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1281,18 +1282,68 @@ class EarnWellController extends ChangeNotifier {
     );
   }
 
-  Future<void> updateApiBaseUrl(String rawUrl) async {
+  Future<PaydayCycleModel> updateActiveCycleDetails({
+    required String nextPaydayDate,
+    required int netIncomeCentavos,
+    required int billsReservedCentavos,
+    required int needsPct,
+    required int wantsPct,
+    required int savingsPct,
+  }) async {
+    final cycle = activeCycle;
+    if (cycle == null) {
+      throw StateError('No active payday cycle available to edit.');
+    }
+    lastError = null;
+    try {
+      final updated = await repository.updateActiveCycle(
+        cycleId: cycle.id,
+        nextPaydayDate: nextPaydayDate,
+        netIncomeCentavos: netIncomeCentavos,
+        billsReservedCentavos: billsReservedCentavos,
+        needsPct: needsPct,
+        wantsPct: wantsPct,
+        savingsPct: savingsPct,
+        nowIso: _nowTimestampIso(),
+      );
+      await _loadAllData();
+      await _syncNotifications();
+      notifyListeners();
+      return updated;
+    } catch (err) {
+      lastError = 'Could not update active cycle: $err';
+      notifyListeners();
+      rethrow;
+    }
+  }
+
+  /// Validates and normalizes the cloud sync server base URL.
+  /// Enforces HTTPS in release builds (`AUD-01`).
+  static String validateApiBaseUrl(
+    String rawUrl, {
+    bool requireHttps = kReleaseMode,
+  }) {
     final trimmed = rawUrl.trim();
     final uri = Uri.tryParse(trimmed);
-    if (uri == null ||
-        (uri.scheme != 'http' && uri.scheme != 'https') ||
-        uri.host.isEmpty) {
+    if (uri == null || uri.host.isEmpty) {
+      throw ArgumentError('Enter a valid https:// server URL.');
+    }
+    if (requireHttps) {
+      if (uri.scheme != 'https') {
+        throw ArgumentError('Release builds require an https:// server URL.');
+      }
+    } else if (uri.scheme != 'http' && uri.scheme != 'https') {
       throw ArgumentError('Enter a valid http:// or https:// server URL.');
     }
     var normalized = trimmed;
     while (normalized.endsWith('/')) {
       normalized = normalized.substring(0, normalized.length - 1);
     }
+    return normalized;
+  }
+
+  Future<void> updateApiBaseUrl(String rawUrl) async {
+    final normalized = validateApiBaseUrl(rawUrl);
     apiBaseUrl = normalized;
     _apiClient.updateBaseUrl(normalized);
     lastSyncError = null;

@@ -5,12 +5,12 @@ import '../../core/utils/currency_formatter.dart';
 import '../../domain/engine/balance_reconciler.dart';
 import '../../state/earnwell_controller.dart';
 
-/// Opens the modal bottom sheet to reconcile Needs or Fun money against
-/// real cash currently on hand, with live preview and 1-tap Undo.
+/// Opens the modal bottom sheet to reconcile total wallet cash (Needs + Fun),
+/// Needs, or Fun money against real cash on hand, with live preview & Undo.
 Future<void> showReconcileBalanceSheet(
   BuildContext context,
   EarnWellController controller, {
-  ReconcileBucket initialBucket = ReconcileBucket.needs,
+  ReconcileBucket initialBucket = ReconcileBucket.totalWallet,
 }) async {
   final messenger = ScaffoldMessenger.of(context);
   await showModalBottomSheet<void>(
@@ -68,10 +68,14 @@ class _ReconcileBalanceSheetState extends State<_ReconcileBalanceSheet> {
     if (snapshot == null) {
       return 0;
     }
+    final rawNeedsLeft = snapshot.needsBudgetCentavos -
+        snapshot.needsSpentBeforeTodayCentavos -
+        snapshot.needsSpentTodayCentavos;
+    if (_bucket == ReconcileBucket.totalWallet) {
+      return rawNeedsLeft + snapshot.funRemainingCentavos;
+    }
     if (_bucket == ReconcileBucket.needs) {
-      return snapshot.needsBudgetCentavos -
-          snapshot.needsSpentBeforeTodayCentavos -
-          snapshot.needsSpentTodayCentavos;
+      return rawNeedsLeft;
     }
     return snapshot.funRemainingCentavos;
   }
@@ -92,16 +96,23 @@ class _ReconcileBalanceSheetState extends State<_ReconcileBalanceSheet> {
       }
       if (result != null && result.didChange) {
         final currency = widget.controller.currencyCode;
-        final bucketLabel =
-            _bucket == ReconcileBucket.needs ? 'Needs' : 'Fun money';
         final deltaText = CurrencyFormatter.formatCentavos(
           result.preview.deltaCentavos,
           currencyCode: currency,
         );
-        final msg =
-            result.preview.direction == ReconciliationDirection.missedExpenses
-                ? 'Logged $deltaText balance adjustment for $bucketLabel.'
-                : 'Added $deltaText to $bucketLabel budget.';
+        final String msg;
+        if (_bucket == ReconcileBucket.totalWallet) {
+          msg = result.preview.direction == ReconciliationDirection.missedExpenses
+              ? 'Reconciled total cash: logged $deltaText adjustment.'
+              : 'Reconciled total cash: added $deltaText to Needs & Fun.';
+        } else {
+          final bucketLabel =
+              _bucket == ReconcileBucket.needs ? 'Needs' : 'Fun money';
+          msg =
+              result.preview.direction == ReconciliationDirection.missedExpenses
+                  ? 'Logged $deltaText balance adjustment for $bucketLabel.'
+                  : 'Added $deltaText to $bucketLabel budget.';
+        }
 
         widget.parentMessenger.clearSnackBars();
         widget.parentMessenger.showSnackBar(
@@ -172,7 +183,19 @@ class _ReconcileBalanceSheetState extends State<_ReconcileBalanceSheet> {
             const SizedBox(height: 14),
             Wrap(
               spacing: 8,
+              runSpacing: 6,
               children: <Widget>[
+                ChoiceChip(
+                  key: const Key('reconcile-bucket-total'),
+                  label: const Text('Total cash'),
+                  selected: _bucket == ReconcileBucket.totalWallet,
+                  onSelected: _submitting
+                      ? null
+                      : (_) => setState(() {
+                            _bucket = ReconcileBucket.totalWallet;
+                            _error = null;
+                          }),
+                ),
                 ChoiceChip(
                   key: const Key('reconcile-bucket-needs'),
                   label: const Text('Needs'),
@@ -210,9 +233,13 @@ class _ReconcileBalanceSheetState extends State<_ReconcileBalanceSheet> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: <Widget>[
                   Text(
-                    _bucket == ReconcileBucket.needs
-                        ? 'EarnWell shows (Needs left)'
-                        : 'EarnWell shows (Fun money left)',
+                    switch (_bucket) {
+                      ReconcileBucket.totalWallet =>
+                        'EarnWell shows (Needs + Fun)',
+                      ReconcileBucket.needs => 'EarnWell shows (Needs left)',
+                      ReconcileBucket.funMoney =>
+                        'EarnWell shows (Fun money left)',
+                    },
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -231,6 +258,15 @@ class _ReconcileBalanceSheetState extends State<_ReconcileBalanceSheet> {
                 ],
               ),
             ),
+            if (_bucket == ReconcileBucket.totalWallet) ...<Widget>[
+              const SizedBox(height: 6),
+              Text(
+                'Enter the total spending cash in your wallet or bank right now (excluding bills & savings).',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
             TextField(
               key: const Key('reconcile-amount-input'),
@@ -311,6 +347,10 @@ class _ReconcilePreviewCard extends StatelessWidget {
     final String headline;
     if (isBalanced) {
       headline = 'Already matches your cash on hand.';
+    } else if (preview.bucket == ReconcileBucket.totalWallet) {
+      headline = isMissed
+          ? 'Log $deltaFormatted unlogged spending across Needs & Fun'
+          : 'Add $deltaFormatted across Needs & Fun budgets';
     } else if (isMissed) {
       headline =
           'Log $deltaFormatted unlogged spending (backdated to yesterday)';
@@ -337,10 +377,31 @@ class _ReconcilePreviewCard extends StatelessWidget {
               fontWeight: FontWeight.w700,
             ),
           ),
-          if (!isBalanced && preview.bucket == ReconcileBucket.needs) ...<Widget>[
+          if (!isBalanced && preview.bucket == ReconcileBucket.totalWallet) ...<Widget>[
             const SizedBox(height: 6),
             Text(
-              'Daily limit: ${CurrencyFormatter.formatCentavos(preview.previousDailyLimitCentavos, currencyCode: currencyCode)} -> ${CurrencyFormatter.formatCentavos(preview.newDailyLimitCentavos, currencyCode: currencyCode)}',
+              'New Needs left: ${CurrencyFormatter.formatCentavos(preview.newNeedsRemainingCentavos, currencyCode: currencyCode)}',
+              style: EarnWellTheme.tabularStyle(
+                theme.textTheme.bodySmall!.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            Text(
+              'New Fun money: ${CurrencyFormatter.formatCentavos(preview.newFunRemainingCentavos, currencyCode: currencyCode)}',
+              style: EarnWellTheme.tabularStyle(
+                theme.textTheme.bodySmall!.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+          if (!isBalanced &&
+              (preview.bucket == ReconcileBucket.needs ||
+                  preview.bucket == ReconcileBucket.totalWallet)) ...<Widget>[
+            const SizedBox(height: 4),
+            Text(
+              'New Daily limit: ${CurrencyFormatter.formatCentavos(preview.previousDailyLimitCentavos, currencyCode: currencyCode)} -> ${CurrencyFormatter.formatCentavos(preview.newDailyLimitCentavos, currencyCode: currencyCode)}',
               style: EarnWellTheme.tabularStyle(
                 theme.textTheme.bodySmall!.copyWith(
                   fontWeight: FontWeight.w600,

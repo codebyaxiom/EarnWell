@@ -49,13 +49,19 @@ class BalanceReconciliationResult {
     required this.preview,
     required this.cycleId,
     this.createdExpenseId,
+    this.createdExpenseIds = const <String>[],
     this.previousBucketBudgetCentavos,
+    this.previousNeedsBudgetCentavos,
+    this.previousFunBudgetCentavos,
   });
 
   final BalanceReconciliationPreview preview;
   final String cycleId;
   final String? createdExpenseId;
+  final List<String> createdExpenseIds;
   final int? previousBucketBudgetCentavos;
+  final int? previousNeedsBudgetCentavos;
+  final int? previousFunBudgetCentavos;
 
   bool get didChange =>
       preview.direction != ReconciliationDirection.alreadyBalanced;
@@ -2053,6 +2059,104 @@ class BudgetRepository {
     );
   }
 
+  /// Updates an active payday cycle's end date, net income, bills reserved, and
+  /// split ratios atomically without deleting expenses or touching savings goal balances.
+  Future<PaydayCycleModel> updateActiveCycle({
+    required String cycleId,
+    required String nextPaydayDate,
+    required int netIncomeCentavos,
+    required int billsReservedCentavos,
+    required int needsPct,
+    required int wantsPct,
+    required int savingsPct,
+    String? userId,
+    String? nowIso,
+  }) async {
+    if (netIncomeCentavos < 0 || billsReservedCentavos < 0) {
+      throw ArgumentError('Income and bills amounts cannot be negative.');
+    }
+    if (needsPct < 0 || wantsPct < 0 || savingsPct < 0) {
+      throw ArgumentError('Split percentages cannot be negative.');
+    }
+    if (needsPct + wantsPct + savingsPct != 100) {
+      throw ArgumentError(
+        'Needs ($needsPct) + Wants ($wantsPct) + Savings ($savingsPct) must sum to 100.',
+      );
+    }
+    // Validate strict YYYY-MM-DD syntax deterministically.
+    TimeManila.daysBetweenYmd(nextPaydayDate, nextPaydayDate);
+
+    final uid = userId ?? defaultUserId;
+    final now = nowIso ?? TimeManila.nowManilaIso();
+    final db = await _db.open();
+
+    return db.transaction((txn) async {
+      final rows = await txn.query(
+        'payday_cycles',
+        where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
+        whereArgs: <Object?>[cycleId, uid],
+        limit: 1,
+      );
+      if (rows.isEmpty) {
+        throw StateError('Payday cycle "$cycleId" not found.');
+      }
+      final cycle = PaydayCycleModel.fromMap(rows.first);
+      final remainder = max(0, netIncomeCentavos - billsReservedCentavos);
+
+      var needs = (remainder * needsPct) ~/ 100;
+      var wants = (remainder * wantsPct) ~/ 100;
+      var savings = (remainder * savingsPct) ~/ 100;
+      var rem = remainder - (needs + wants + savings);
+      while (rem > 0) {
+        if (needsPct > 0) {
+          needs++;
+          rem--;
+          if (rem == 0) break;
+        }
+        if (wantsPct > 0) {
+          wants++;
+          rem--;
+          if (rem == 0) break;
+        }
+        if (savingsPct > 0) {
+          savings++;
+          rem--;
+        }
+      }
+
+      final nextBucket = min(cycle.bucketBudgetCentavos, wants);
+      final nextFun = wants - nextBucket;
+      final nextUnassigned = savings == 0
+          ? 0
+          : (cycle.unassignedSavingsCentavos > 0
+              ? min(cycle.unassignedSavingsCentavos, savings)
+              : 0);
+
+      final updated = cycle.copyWith(
+        nextPaydayDate: nextPaydayDate,
+        netIncomeCentavos: netIncomeCentavos,
+        billsReservedCentavos: billsReservedCentavos,
+        needsPct: needsPct,
+        wantsPct: wantsPct,
+        savingsPct: savingsPct,
+        needsBudgetCentavos: needs,
+        funBudgetCentavos: nextFun,
+        bucketBudgetCentavos: nextBucket,
+        savingsBudgetCentavos: savings,
+        unassignedSavingsCentavos: nextUnassigned,
+        updatedAt: now,
+        syncStatus: 'dirty',
+      );
+      await txn.update(
+        'payday_cycles',
+        updated.toMap(),
+        where: 'id = ? AND user_id = ?',
+        whereArgs: <Object?>[cycle.id, uid],
+      );
+      return updated;
+    });
+  }
+
   /// Aligns [bucket] inside [cycleId] to [actualCashOnHandCentavos] atomically.
   ///
   /// Missed spending logs one `Balance Adjustment` expense backdated to
@@ -2148,9 +2252,58 @@ class BudgetRepository {
       if (preview.direction == ReconciliationDirection.missedExpenses) {
         final yesterdayYmd = TimeManila.addDaysToYmd(todayYmd, -1);
         final backdatedSpentAt = '${yesterdayYmd}T23:59:00.000+08:00';
-        final expenseId = _uuid.v4();
         final cleanNote =
             (note != null && note.trim().isNotEmpty) ? note.trim() : null;
+
+        if (bucket == ReconcileBucket.totalWallet) {
+          final createdIds = <String>[];
+          if (preview.needsDeltaCentavos > 0) {
+            final needsExpId = _uuid.v4();
+            createdIds.add(needsExpId);
+            await txn.insert('expenses', <String, Object?>{
+              'id': needsExpId,
+              'user_id': uid,
+              'cycle_id': cycle.id,
+              'bucket_list_item_id': null,
+              'bucket': ExpenseBucket.needs.dbValue,
+              'category': 'Balance Adjustment',
+              'note': cleanNote ?? 'Reconciled total cash (Needs share)',
+              'amount_centavos': preview.needsDeltaCentavos,
+              'spent_at': backdatedSpentAt,
+              'updated_at': now,
+              'server_updated_at': null,
+              'deleted_at': null,
+              'sync_status': 'dirty',
+            });
+          }
+          if (preview.funDeltaCentavos > 0) {
+            final funExpId = _uuid.v4();
+            createdIds.add(funExpId);
+            await txn.insert('expenses', <String, Object?>{
+              'id': funExpId,
+              'user_id': uid,
+              'cycle_id': cycle.id,
+              'bucket_list_item_id': null,
+              'bucket': ExpenseBucket.funMoney.dbValue,
+              'category': 'Balance Adjustment',
+              'note': cleanNote ?? 'Reconciled total cash (Fun share)',
+              'amount_centavos': preview.funDeltaCentavos,
+              'spent_at': backdatedSpentAt,
+              'updated_at': now,
+              'server_updated_at': null,
+              'deleted_at': null,
+              'sync_status': 'dirty',
+            });
+          }
+          return BalanceReconciliationResult(
+            preview: preview,
+            cycleId: cycle.id,
+            createdExpenseId: createdIds.isEmpty ? null : createdIds.first,
+            createdExpenseIds: createdIds,
+          );
+        }
+
+        final expenseId = _uuid.v4();
         await txn.insert('expenses', <String, Object?>{
           'id': expenseId,
           'user_id': uid,
@@ -2175,6 +2328,29 @@ class BudgetRepository {
           preview: preview,
           cycleId: cycle.id,
           createdExpenseId: expenseId,
+          createdExpenseIds: <String>[expenseId],
+        );
+      }
+
+      if (bucket == ReconcileBucket.totalWallet) {
+        await txn.update(
+          'payday_cycles',
+          <String, Object?>{
+            'needs_budget_centavos':
+                cycle.needsBudgetCentavos + preview.needsDeltaCentavos,
+            'fun_budget_centavos':
+                cycle.funBudgetCentavos + preview.funDeltaCentavos,
+            'updated_at': now,
+            'sync_status': 'dirty',
+          },
+          where: 'id = ? AND user_id = ?',
+          whereArgs: <Object?>[cycle.id, uid],
+        );
+        return BalanceReconciliationResult(
+          preview: preview,
+          cycleId: cycle.id,
+          previousNeedsBudgetCentavos: cycle.needsBudgetCentavos,
+          previousFunBudgetCentavos: cycle.funBudgetCentavos,
         );
       }
 
@@ -2212,16 +2388,45 @@ class BudgetRepository {
     final now = nowIso ?? TimeManila.nowManilaIso();
     final db = await _db.open();
 
-    if (result.createdExpenseId != null) {
+    final idsToDelete = <String>{
+      if (result.createdExpenseId != null) result.createdExpenseId!,
+      ...result.createdExpenseIds,
+    };
+    if (idsToDelete.isNotEmpty) {
+      await db.transaction((txn) async {
+        for (final expId in idsToDelete) {
+          await txn.update(
+            'expenses',
+            <String, Object?>{
+              'deleted_at': now,
+              'updated_at': now,
+              'sync_status': 'dirty',
+            },
+            where: 'id = ? AND user_id = ?',
+            whereArgs: <Object?>[expId, uid],
+          );
+        }
+      });
+      return;
+    }
+
+    if (result.previousNeedsBudgetCentavos != null ||
+        result.previousFunBudgetCentavos != null) {
+      final updates = <String, Object?>{
+        'updated_at': now,
+        'sync_status': 'dirty',
+      };
+      if (result.previousNeedsBudgetCentavos != null) {
+        updates['needs_budget_centavos'] = result.previousNeedsBudgetCentavos;
+      }
+      if (result.previousFunBudgetCentavos != null) {
+        updates['fun_budget_centavos'] = result.previousFunBudgetCentavos;
+      }
       await db.update(
-        'expenses',
-        <String, Object?>{
-          'deleted_at': now,
-          'updated_at': now,
-          'sync_status': 'dirty',
-        },
+        'payday_cycles',
+        updates,
         where: 'id = ? AND user_id = ?',
-        whereArgs: <Object?>[result.createdExpenseId, uid],
+        whereArgs: <Object?>[result.cycleId, uid],
       );
       return;
     }
