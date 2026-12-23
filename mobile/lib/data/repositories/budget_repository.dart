@@ -12,6 +12,12 @@ import '../../domain/models/budget_models.dart';
 import '../db/earnwell_database.dart';
 import '../db/earnwell_schema.dart';
 
+enum AssignCashTarget {
+  needs,
+  funMoney,
+  savings,
+}
+
 class PaydayCycleStartResult {
   const PaydayCycleStartResult({
     required this.cycle,
@@ -1044,6 +1050,9 @@ class BudgetRepository {
     String? leftoverFlexibleLoanId,
     int deficitCoverFromSavingsCentavos = 0,
     String? deficitCoverGoalId,
+    int? customNeedsCentavos,
+    int? customFunCentavos,
+    int? customSavingsCentavos,
     String? userId,
     String? nowIso,
   }) async {
@@ -1211,6 +1220,9 @@ class BudgetRepository {
           leftoverFlexibleLoanRemainingCentavos:
               leftoverFlexibleLoan?.remainingBalanceCentavos ?? 0,
           deficitCoverFromSavingsCentavos: actualDeficitCover,
+          customNeedsCentavos: customNeedsCentavos,
+          customFunCentavos: customFunCentavos,
+          customSavingsCentavos: customSavingsCentavos,
         ),
       );
 
@@ -2066,22 +2078,35 @@ class BudgetRepository {
     required String nextPaydayDate,
     required int netIncomeCentavos,
     required int billsReservedCentavos,
-    required int needsPct,
-    required int wantsPct,
-    required int savingsPct,
+    int needsPct = 50,
+    int wantsPct = 30,
+    int savingsPct = 20,
+    int? customNeedsBudgetCentavos,
+    int? customFunBudgetCentavos,
+    int? customSavingsBudgetCentavos,
     String? userId,
     String? nowIso,
   }) async {
     if (netIncomeCentavos < 0 || billsReservedCentavos < 0) {
       throw ArgumentError('Income and bills amounts cannot be negative.');
     }
-    if (needsPct < 0 || wantsPct < 0 || savingsPct < 0) {
-      throw ArgumentError('Split percentages cannot be negative.');
+    if ((customNeedsBudgetCentavos ?? 0) < 0 ||
+        (customFunBudgetCentavos ?? 0) < 0 ||
+        (customSavingsBudgetCentavos ?? 0) < 0) {
+      throw ArgumentError('Custom budget amounts cannot be negative.');
     }
-    if (needsPct + wantsPct + savingsPct != 100) {
-      throw ArgumentError(
-        'Needs ($needsPct) + Wants ($wantsPct) + Savings ($savingsPct) must sum to 100.',
-      );
+    final useCustomAmounts = customNeedsBudgetCentavos != null ||
+        customFunBudgetCentavos != null ||
+        customSavingsBudgetCentavos != null;
+    if (!useCustomAmounts) {
+      if (needsPct < 0 || wantsPct < 0 || savingsPct < 0) {
+        throw ArgumentError('Split percentages cannot be negative.');
+      }
+      if (needsPct + wantsPct + savingsPct != 100) {
+        throw ArgumentError(
+          'Needs ($needsPct) + Wants ($wantsPct) + Savings ($savingsPct) must sum to 100.',
+        );
+      }
     }
     // Validate strict YYYY-MM-DD syntax deterministically.
     TimeManila.daysBetweenYmd(nextPaydayDate, nextPaydayDate);
@@ -2101,52 +2126,142 @@ class BudgetRepository {
         throw StateError('Payday cycle "$cycleId" not found.');
       }
       final cycle = PaydayCycleModel.fromMap(rows.first);
-      final remainder = max(0, netIncomeCentavos - billsReservedCentavos);
 
-      var needs = (remainder * needsPct) ~/ 100;
-      var wants = (remainder * wantsPct) ~/ 100;
-      var savings = (remainder * savingsPct) ~/ 100;
-      var rem = remainder - (needs + wants + savings);
-      while (rem > 0) {
-        if (needsPct > 0) {
-          needs++;
-          rem--;
-          if (rem == 0) break;
+      late final int nextNeeds;
+      late final int nextFun;
+      late final int nextBucket;
+      late final int nextSavings;
+      late final int nextUnassigned;
+      late final int resolvedNeedsPct;
+      late final int resolvedWantsPct;
+      late final int resolvedSavingsPct;
+
+      if (useCustomAmounts) {
+        nextNeeds = customNeedsBudgetCentavos ?? cycle.needsBudgetCentavos;
+        nextFun = customFunBudgetCentavos ?? cycle.funBudgetCentavos;
+        nextBucket = cycle.bucketBudgetCentavos;
+        nextSavings = customSavingsBudgetCentavos ?? cycle.savingsBudgetCentavos;
+        final savingsDelta = nextSavings - cycle.savingsBudgetCentavos;
+        if (nextSavings == 0) {
+          nextUnassigned = 0;
+        } else if (savingsDelta > 0) {
+          nextUnassigned = cycle.unassignedSavingsCentavos + savingsDelta;
+        } else {
+          nextUnassigned = min(cycle.unassignedSavingsCentavos, nextSavings);
         }
-        if (wantsPct > 0) {
-          wants++;
-          rem--;
-          if (rem == 0) break;
+        resolvedNeedsPct = 50;
+        resolvedWantsPct = 30;
+        resolvedSavingsPct = 20;
+      } else {
+        final remainder = max(0, netIncomeCentavos - billsReservedCentavos);
+        var needs = (remainder * needsPct) ~/ 100;
+        var wants = (remainder * wantsPct) ~/ 100;
+        var savings = (remainder * savingsPct) ~/ 100;
+        var rem = remainder - (needs + wants + savings);
+        while (rem > 0) {
+          if (needsPct > 0) {
+            needs++;
+            rem--;
+            if (rem == 0) break;
+          }
+          if (wantsPct > 0) {
+            wants++;
+            rem--;
+            if (rem == 0) break;
+          }
+          if (savingsPct > 0) {
+            savings++;
+            rem--;
+          }
         }
-        if (savingsPct > 0) {
-          savings++;
-          rem--;
-        }
+        nextNeeds = needs;
+        nextBucket = min(cycle.bucketBudgetCentavos, wants);
+        nextFun = wants - nextBucket;
+        nextSavings = savings;
+        nextUnassigned = savings == 0
+            ? 0
+            : (cycle.unassignedSavingsCentavos > 0
+                ? min(cycle.unassignedSavingsCentavos, savings)
+                : 0);
+        resolvedNeedsPct = needsPct;
+        resolvedWantsPct = wantsPct;
+        resolvedSavingsPct = savingsPct;
       }
-
-      final nextBucket = min(cycle.bucketBudgetCentavos, wants);
-      final nextFun = wants - nextBucket;
-      final nextUnassigned = savings == 0
-          ? 0
-          : (cycle.unassignedSavingsCentavos > 0
-              ? min(cycle.unassignedSavingsCentavos, savings)
-              : 0);
 
       final updated = cycle.copyWith(
         nextPaydayDate: nextPaydayDate,
         netIncomeCentavos: netIncomeCentavos,
         billsReservedCentavos: billsReservedCentavos,
-        needsPct: needsPct,
-        wantsPct: wantsPct,
-        savingsPct: savingsPct,
-        needsBudgetCentavos: needs,
+        needsPct: resolvedNeedsPct,
+        wantsPct: resolvedWantsPct,
+        savingsPct: resolvedSavingsPct,
+        needsBudgetCentavos: nextNeeds,
         funBudgetCentavos: nextFun,
         bucketBudgetCentavos: nextBucket,
-        savingsBudgetCentavos: savings,
+        savingsBudgetCentavos: nextSavings,
         unassignedSavingsCentavos: nextUnassigned,
         updatedAt: now,
         syncStatus: 'dirty',
       );
+      await txn.update(
+        'payday_cycles',
+        updated.toMap(),
+        where: 'id = ? AND user_id = ?',
+        whereArgs: <Object?>[cycle.id, uid],
+      );
+      return updated;
+    });
+  }
+
+  /// Assigns peso funds from unallocated salary into Needs, Fun money, or Savings.
+  Future<PaydayCycleModel> assignUnallocatedCash({
+    required String cycleId,
+    required AssignCashTarget target,
+    required int amountCentavos,
+    String? userId,
+    String? nowIso,
+  }) async {
+    if (amountCentavos <= 0) {
+      throw ArgumentError.value(
+        amountCentavos,
+        'amountCentavos',
+        'Assign amount must be greater than zero.',
+      );
+    }
+    final uid = userId ?? defaultUserId;
+    final now = nowIso ?? TimeManila.nowManilaIso();
+    final db = await _db.open();
+
+    return db.transaction((txn) async {
+      final rows = await txn.query(
+        'payday_cycles',
+        where: 'id = ? AND user_id = ? AND deleted_at IS NULL',
+        whereArgs: <Object?>[cycleId, uid],
+        limit: 1,
+      );
+      if (rows.isEmpty) {
+        throw StateError('Payday cycle "$cycleId" not found.');
+      }
+      final cycle = PaydayCycleModel.fromMap(rows.first);
+      final updated = switch (target) {
+        AssignCashTarget.needs => cycle.copyWith(
+            needsBudgetCentavos: cycle.needsBudgetCentavos + amountCentavos,
+            updatedAt: now,
+            syncStatus: 'dirty',
+          ),
+        AssignCashTarget.funMoney => cycle.copyWith(
+            funBudgetCentavos: cycle.funBudgetCentavos + amountCentavos,
+            updatedAt: now,
+            syncStatus: 'dirty',
+          ),
+        AssignCashTarget.savings => cycle.copyWith(
+            savingsBudgetCentavos: cycle.savingsBudgetCentavos + amountCentavos,
+            unassignedSavingsCentavos:
+                cycle.unassignedSavingsCentavos + amountCentavos,
+            updatedAt: now,
+            syncStatus: 'dirty',
+          ),
+      };
       await txn.update(
         'payday_cycles',
         updated.toMap(),

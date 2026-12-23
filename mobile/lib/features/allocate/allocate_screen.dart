@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/theme/earnwell_theme.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../core/utils/time_manila.dart';
+import '../../domain/engine/budget_guidance.dart';
 import '../../domain/models/budget_models.dart';
 import '../../state/earnwell_controller.dart';
 import 'payday_wizard_sheet.dart';
@@ -22,6 +23,7 @@ class AllocateScreen extends StatelessWidget {
     final theme = Theme.of(context);
     final cycle = controller.activeCycle;
     final snapshot = controller.dailySnapshot;
+    final guidance = controller.budgetGuidance;
     final currency = controller.currencyCode;
     final hide = controller.hideAmounts;
     final manualItems = controller.manualBillsAndLoans;
@@ -109,19 +111,75 @@ class AllocateScreen extends StatelessWidget {
                   ],
                 ),
                 if (cycle != null) ...<Widget>[
+                  if (guidance != null && guidance.unallocatedCentavos > 0) ...<Widget>[
+                    const SizedBox(height: 12),
+                    Container(
+                      key: const Key('allocate-unallocated-card'),
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: EarnWellColors.amber.withAlpha(22),
+                        borderRadius: BorderRadius.circular(12),
+                        border:
+                            Border.all(color: EarnWellColors.amber.withAlpha(110)),
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  'Available to budget: ${CurrencyFormatter.formatCentavos(guidance.unallocatedCentavos, currencyCode: currency, hideAmounts: hide)}',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: EarnWellColors.amber,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  'Unassigned cash from your salary. Assign it whenever you decide.',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    fontSize: 11,
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton.tonal(
+                            key: const Key('allocate-assign-cash-btn'),
+                            onPressed: () =>
+                                showAssignAvailableCashSheet(context, controller),
+                            child: const Text('+ Assign'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 14),
                   Row(
                     children: <Widget>[
                       Expanded(
                         child: _AllocationMetricTile(
-                          label: 'Needs (${cycle.needsPct}%)',
+                          label: 'Needs',
                           value: CurrencyFormatter.formatCentavos(
                             rawNeedsLeft,
                             currencyCode: currency,
                             hideAmounts: hide,
                           ),
                           subtitle:
-                              'of ${CurrencyFormatter.formatCentavos(cycle.needsBudgetCentavos, currencyCode: currency, hideAmounts: hide)} budget',
+                              'Budget ${CurrencyFormatter.formatCentavos(cycle.needsBudgetCentavos, currencyCode: currency, hideAmounts: hide)}',
+                          guideText: guidance != null
+                              ? '50% guide: ${CurrencyFormatter.formatCentavos(guidance.suggestedNeedsCentavos, currencyCode: currency, hideAmounts: hide)}'
+                              : null,
+                          guideProgress: guidance != null
+                              ? BudgetGuidance.marginRatio(
+                                  cycle.needsBudgetCentavos,
+                                  guidance.suggestedNeedsCentavos,
+                                )
+                              : null,
                           accent: rawNeedsLeft < 0
                               ? EarnWellColors.rose
                               : EarnWellColors.emerald,
@@ -137,7 +195,16 @@ class AllocateScreen extends StatelessWidget {
                             hideAmounts: hide,
                           ),
                           subtitle:
-                              'of ${CurrencyFormatter.formatCentavos(cycle.funBudgetCentavos, currencyCode: currency, hideAmounts: hide)} budget',
+                              'Budget ${CurrencyFormatter.formatCentavos(cycle.funBudgetCentavos, currencyCode: currency, hideAmounts: hide)}',
+                          guideText: guidance != null
+                              ? '30% guide: ${CurrencyFormatter.formatCentavos(guidance.suggestedFunCentavos, currencyCode: currency, hideAmounts: hide)}'
+                              : null,
+                          guideProgress: guidance != null
+                              ? BudgetGuidance.marginRatio(
+                                  cycle.funBudgetCentavos,
+                                  guidance.suggestedFunCentavos,
+                                )
+                              : null,
                           accent: liveFunLeft < 0
                               ? EarnWellColors.rose
                               : EarnWellColors.indigo,
@@ -166,13 +233,22 @@ class AllocateScreen extends StatelessWidget {
                       Expanded(
                         child: _AllocationMetricTile(
                           key: const Key('allocate-savings-tile'),
-                          label: 'Savings (${cycle.savingsPct}%)',
+                          label: 'Savings',
                           value: CurrencyFormatter.formatCentavos(
                             actualSaved,
                             currencyCode: currency,
                             hideAmounts: hide,
                           ),
                           subtitle: savingsSubtitle,
+                          guideText: guidance != null
+                              ? '20% guide: ${CurrencyFormatter.formatCentavos(guidance.suggestedSavingsCentavos, currencyCode: currency, hideAmounts: hide)}'
+                              : null,
+                          guideProgress: guidance != null
+                              ? BudgetGuidance.marginRatio(
+                                  cycle.savingsBudgetCentavos,
+                                  guidance.suggestedSavingsCentavos,
+                                )
+                              : null,
                           accent: EarnWellColors.emerald,
                         ),
                       ),
@@ -442,12 +518,16 @@ class _AllocationMetricTile extends StatelessWidget {
     required this.value,
     required this.accent,
     this.subtitle,
+    this.guideText,
+    this.guideProgress,
   });
 
   final String label;
   final String value;
   final Color accent;
   final String? subtitle;
+  final String? guideText;
+  final double? guideProgress;
 
   @override
   Widget build(BuildContext context) {
@@ -486,6 +566,30 @@ class _AllocationMetricTile extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodySmall?.copyWith(
                 fontSize: 11,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+          if (guideText != null) ...<Widget>[
+            const SizedBox(height: 6),
+            if (guideProgress != null) ...<Widget>[
+              ClipRRect(
+                borderRadius: BorderRadius.circular(3),
+                child: LinearProgressIndicator(
+                  value: guideProgress,
+                  minHeight: 4,
+                  backgroundColor: theme.colorScheme.outline.withAlpha(80),
+                  color: accent.withAlpha(180),
+                ),
+              ),
+              const SizedBox(height: 3),
+            ],
+            Text(
+              guideText!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontSize: 10,
                 color: theme.colorScheme.onSurfaceVariant,
               ),
             ),

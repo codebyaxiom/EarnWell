@@ -33,6 +33,7 @@ class _TodayScreenState extends State<TodayScreen> {
     final controller = widget.controller;
     final cycle = controller.activeCycle;
     final snapshot = controller.dailySnapshot;
+    final guidance = controller.budgetGuidance;
     final currency = controller.currencyCode;
     final hide = controller.hideAmounts;
 
@@ -227,6 +228,19 @@ class _TodayScreenState extends State<TodayScreen> {
                               color: theme.colorScheme.onSurfaceVariant,
                             ),
                           ),
+                          if (cycle.needsBudgetCentavos == 0 &&
+                              guidance != null &&
+                              guidance.unallocatedCentavos > 0 &&
+                              !hasDeficitLock) ...<Widget>[
+                            const SizedBox(height: 4),
+                            Text(
+                              'Assign a Needs budget in Allocate to set your daily limit (50% guide: ${CurrencyFormatter.formatCentavos(guidance.suggestedNeedsCentavos, currencyCode: currency, hideAmounts: hide)}).',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: EarnWellColors.amber,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -451,6 +465,17 @@ class _TodayScreenState extends State<TodayScreen> {
                               color: theme.colorScheme.onSurfaceVariant,
                             ),
                           ),
+                          if (guidance != null &&
+                              guidance.unallocatedCentavos > 0) ...<Widget>[
+                            const SizedBox(height: 2),
+                            Text(
+                              'Plus ${CurrencyFormatter.formatCentavos(guidance.unallocatedCentavos, currencyCode: currency, hideAmounts: hide)} unassigned in Allocate (Available to budget)',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                fontSize: 11,
+                                color: EarnWellColors.amber,
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),

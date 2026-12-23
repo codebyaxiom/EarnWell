@@ -18,6 +18,7 @@ import '../data/repositories/budget_repository.dart';
 import '../data/sync/sync_engine.dart';
 import '../domain/engine/balance_reconciler.dart';
 import '../domain/engine/bucket_list_allocator.dart';
+import '../domain/engine/budget_guidance.dart';
 import '../domain/engine/daily_spendable_calculator.dart';
 import '../domain/engine/insights_calculator.dart';
 import '../domain/engine/payday_allocator.dart';
@@ -162,6 +163,9 @@ class EarnWellController extends ChangeNotifier {
         flexibleLoans: flexibleLoans,
         savingsTransactions: savingsTransactions,
       );
+
+  BudgetGuidanceSnapshot? get budgetGuidance =>
+      activeCycle == null ? null : BudgetGuidance.forCycle(activeCycle!);
 
   int get cycleSpentTotalCentavos =>
       cycleExpenses.fold<int>(0, (sum, e) => sum + e.amountCentavos);
@@ -630,6 +634,9 @@ class EarnWellController extends ChangeNotifier {
     String? leftoverFlexibleLoanId,
     int deficitCoverFromSavingsCentavos = 0,
     String? deficitCoverGoalId,
+    int? customNeedsCentavos,
+    int? customFunCentavos,
+    int? customSavingsCentavos,
   }) async {
     isLoading = true;
     lastError = null;
@@ -652,6 +659,9 @@ class EarnWellController extends ChangeNotifier {
         leftoverFlexibleLoanId: leftoverFlexibleLoanId,
         deficitCoverFromSavingsCentavos: deficitCoverFromSavingsCentavos,
         deficitCoverGoalId: deficitCoverGoalId,
+        customNeedsCentavos: customNeedsCentavos,
+        customFunCentavos: customFunCentavos,
+        customSavingsCentavos: customSavingsCentavos,
         nowIso: _nowTimestampIso(),
       );
       await _loadAllData();
@@ -1286,9 +1296,12 @@ class EarnWellController extends ChangeNotifier {
     required String nextPaydayDate,
     required int netIncomeCentavos,
     required int billsReservedCentavos,
-    required int needsPct,
-    required int wantsPct,
-    required int savingsPct,
+    int needsPct = 50,
+    int wantsPct = 30,
+    int savingsPct = 20,
+    int? customNeedsBudgetCentavos,
+    int? customFunBudgetCentavos,
+    int? customSavingsBudgetCentavos,
   }) async {
     final cycle = activeCycle;
     if (cycle == null) {
@@ -1304,6 +1317,9 @@ class EarnWellController extends ChangeNotifier {
         needsPct: needsPct,
         wantsPct: wantsPct,
         savingsPct: savingsPct,
+        customNeedsBudgetCentavos: customNeedsBudgetCentavos,
+        customFunBudgetCentavos: customFunBudgetCentavos,
+        customSavingsBudgetCentavos: customSavingsBudgetCentavos,
         nowIso: _nowTimestampIso(),
       );
       await _loadAllData();
@@ -1312,6 +1328,33 @@ class EarnWellController extends ChangeNotifier {
       return updated;
     } catch (err) {
       lastError = 'Could not update active cycle: $err';
+      notifyListeners();
+      rethrow;
+    }
+  }
+
+  Future<PaydayCycleModel> assignAvailableCash({
+    required AssignCashTarget target,
+    required int amountCentavos,
+  }) async {
+    final cycle = activeCycle;
+    if (cycle == null) {
+      throw StateError('No active payday cycle available.');
+    }
+    lastError = null;
+    try {
+      final updated = await repository.assignUnallocatedCash(
+        cycleId: cycle.id,
+        target: target,
+        amountCentavos: amountCentavos,
+        nowIso: _nowTimestampIso(),
+      );
+      await _loadAllData();
+      await _syncNotifications();
+      notifyListeners();
+      return updated;
+    } catch (err) {
+      lastError = 'Could not assign cash: $err';
       notifyListeners();
       rethrow;
     }

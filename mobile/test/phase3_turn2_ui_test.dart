@@ -157,6 +157,7 @@ void main() {
     expect(find.byKey(const Key('payday-deficit-banner')), findsNothing);
     expect(find.text('Sweep to savings'), findsOneWidget);
 
+    await tapVisible(tester, find.byKey(const Key('payday-apply-503020-btn')));
     await tapVisible(tester, find.byKey(const Key('payday-confirm-btn')));
 
     final sss =
@@ -268,6 +269,7 @@ void main() {
       tester.widget<ChoiceChip>(find.byKey(const Key('payday-wants-100'))).selected,
       isTrue,
     );
+    await tapVisible(tester, find.byKey(const Key('payday-apply-503020-btn')));
     await tapVisible(tester, find.byKey(const Key('payday-confirm-btn')));
 
     await tapVisible(tester, find.byKey(const Key('nav-goals')));

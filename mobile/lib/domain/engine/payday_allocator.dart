@@ -47,6 +47,9 @@ class PaydayAllocationRequest {
     this.previousLeftoverFunCentavos = 0,
     this.leftoverFlexibleLoanRemainingCentavos = 0,
     this.deficitCoverFromSavingsCentavos = 0,
+    this.customNeedsCentavos,
+    this.customFunCentavos,
+    this.customSavingsCentavos,
   });
 
   final int netIncomeCentavos;
@@ -63,6 +66,9 @@ class PaydayAllocationRequest {
   final int previousLeftoverFunCentavos;
   final int leftoverFlexibleLoanRemainingCentavos;
   final int deficitCoverFromSavingsCentavos;
+  final int? customNeedsCentavos;
+  final int? customFunCentavos;
+  final int? customSavingsCentavos;
 }
 
 class PaydayAllocationPlan {
@@ -221,6 +227,11 @@ abstract final class PaydayAllocator {
         req.deficitCoverFromSavingsCentavos < 0) {
       throw ArgumentError('Leftover and deficit cover amounts cannot be negative.');
     }
+    if ((req.customNeedsCentavos ?? 0) < 0 ||
+        (req.customFunCentavos ?? 0) < 0 ||
+        (req.customSavingsCentavos ?? 0) < 0) {
+      throw ArgumentError('Custom budget amounts cannot be negative.');
+    }
     _validatePercentages(
       req.needsPct,
       req.wantsPct,
@@ -267,12 +278,21 @@ abstract final class PaydayAllocator {
     final hadDeficit = rawShortfall > 0;
     final allocatableRemainder = max(0, req.netIncomeCentavos - billsReserved);
 
-    final split = _splitThreeWay(
-      allocatableRemainder,
-      req.needsPct,
-      req.wantsPct,
-      req.savingsPct,
-    );
+    final hasCustomAmounts = req.customNeedsCentavos != null ||
+        req.customFunCentavos != null ||
+        req.customSavingsCentavos != null;
+    final split = hasCustomAmounts
+        ? (
+            needs: req.customNeedsCentavos ?? 0,
+            wants: req.customFunCentavos ?? 0,
+            savings: req.customSavingsCentavos ?? 0,
+          )
+        : _splitThreeWay(
+            allocatableRemainder,
+            req.needsPct,
+            req.wantsPct,
+            req.savingsPct,
+          );
 
     var sweepToSavings = 0;
     var flexibleLoanPaydown = 0;

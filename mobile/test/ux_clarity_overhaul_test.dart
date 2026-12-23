@@ -213,14 +213,32 @@ void main() {
         findsOneWidget,
       );
 
-      // Edit active cycle: switch 54d -> 15d and 70 / 30 / 0 (Manual).
+      // Edit active cycle: switch 54d -> 15d and set custom peso budgets (leave P2,442 unallocated).
       await tapVisible(tester, find.byKey(const Key('allocate-edit-cycle-btn')));
       await tapVisible(tester, find.byKey(const Key('edit-cycle-days-15')));
-      await tapVisible(tester, find.byKey(const Key('edit-cycle-preset-manual')));
+      await tester.ensureVisible(find.byKey(const Key('edit-cycle-needs-input')));
+      await tester.enterText(
+        find.byKey(const Key('edit-cycle-needs-input')),
+        '8000',
+      );
+      await tester.ensureVisible(find.byKey(const Key('edit-cycle-fun-input')));
+      await tester.enterText(
+        find.byKey(const Key('edit-cycle-fun-input')),
+        '3000',
+      );
+      await tester.ensureVisible(
+        find.byKey(const Key('edit-cycle-savings-input')),
+      );
+      await tester.enterText(
+        find.byKey(const Key('edit-cycle-savings-input')),
+        '0',
+      );
       await tapVisible(tester, find.byKey(const Key('edit-cycle-save-btn')));
 
-      expect(controller.activeCycle!.savingsPct, 0);
+      expect(controller.activeCycle!.needsBudgetCentavos, 800000);
+      expect(controller.activeCycle!.funBudgetCentavos, 300000);
       expect(controller.activeCycle!.savingsBudgetCentavos, 0);
+      expect(controller.budgetGuidance!.unallocatedCentavos, 244200);
       expect(controller.dailySnapshot!.daysRemainingInclusive, 15);
       expect(
         find.descendant(

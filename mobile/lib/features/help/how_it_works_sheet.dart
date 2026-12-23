@@ -47,7 +47,7 @@ Future<void> showHowItWorksSheet(BuildContext context) async {
                 step: '1',
                 title: 'Set up Payday (Allocate)',
                 body:
-                    'Enter your salary and next payday date using the calendar. Fixed bills are set aside first, then the rest splits into Needs, Fun money, and optional Savings.',
+                    'Enter your salary, next payday date, and bills. EarnWell shows a 50/30/20 suggestion margin as a guide, but you decide the exact peso amounts for Needs, Fun, and Savings (or leave cash in Available to budget and assign it anytime).',
                 accent: EarnWellColors.emerald,
               ),
               const SizedBox(height: 10),

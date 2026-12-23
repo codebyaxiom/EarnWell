@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import '../../core/theme/earnwell_theme.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../core/utils/time_manila.dart';
+import '../../data/repositories/budget_repository.dart';
+import '../../domain/engine/budget_guidance.dart';
 import '../../domain/engine/payday_allocator.dart';
 import '../../domain/models/budget_models.dart';
 import '../../state/earnwell_controller.dart';
@@ -62,6 +64,22 @@ Future<void> showEditCycleSheet(
   );
 }
 
+/// Opens the sheet to assign unallocated salary cash into Needs, Fun, or Savings.
+Future<void> showAssignAvailableCashSheet(
+  BuildContext context,
+  EarnWellController controller,
+) async {
+  final messenger = ScaffoldMessenger.of(context);
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (_) => _AssignAvailableCashSheet(
+      controller: controller,
+      parentMessenger: messenger,
+    ),
+  );
+}
+
 /// Opens the Mid-Cycle Extra Income mini-allocator sheet.
 Future<void> showExtraIncomeSheet(
   BuildContext context,
@@ -112,6 +130,9 @@ class _PaydayWizardSheet extends StatefulWidget {
 
 class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
   final TextEditingController _netController = TextEditingController();
+  final TextEditingController _needsController = TextEditingController();
+  final TextEditingController _funController = TextEditingController();
+  final TextEditingController _savingsController = TextEditingController();
 
   late PayCadence _cadence;
   late int _daysUntilPayday;
@@ -120,11 +141,7 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
   late Set<String> _selectedPayslipIds;
   bool _markManualPaidOnStart = false;
 
-  int _needsPct = 50;
-  int _wantsPct = 30;
-  int _savingsPct = 20;
   int _funWantsPct = 100;
-  bool _showCustomSplit = false;
 
   late LeftoverStrategy _leftoverStrategy;
   String? _selectedLeftoverLoanId;
@@ -142,9 +159,6 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
       PayCadence.biweekly => 14,
       PayCadence.weekly => 7,
     };
-    _needsPct = cycle?.needsPct ?? 50;
-    _wantsPct = cycle?.wantsPct ?? 30;
-    _savingsPct = cycle?.savingsPct ?? 20;
     _funWantsPct = 100;
     if (cycle != null && cycle.netIncomeCentavos > 0) {
       _netController.text = (cycle.netIncomeCentavos ~/ 100).toString();
@@ -162,7 +176,7 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
 
     final hasLeftover = _previousLeftoverTotal > 0;
     _leftoverStrategy =
-        hasLeftover ? LeftoverStrategy.sweepToSavings : LeftoverStrategy.none;
+        hasLeftover ? LeftoverStrategy.fresh : LeftoverStrategy.none;
   }
 
   void _recomputeSmartManualSelection() {
@@ -189,8 +203,23 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
   @override
   void dispose() {
     _netController.dispose();
+    _needsController.dispose();
+    _funController.dispose();
+    _savingsController.dispose();
     super.dispose();
   }
+
+  int get _needsCentavos =>
+      CurrencyFormatter.parseCentavos(_needsController.text) ?? 0;
+
+  int get _funCentavos =>
+      CurrencyFormatter.parseCentavos(_funController.text) ?? 0;
+
+  int get _savingsCentavos =>
+      CurrencyFormatter.parseCentavos(_savingsController.text) ?? 0;
+
+  String _formatPlainInput(int centavos) =>
+      (centavos / 100).toStringAsFixed(centavos % 100 == 0 ? 0 : 2);
 
   int get _previousLeftoverNeeds =>
       widget.controller.dailySnapshot?.unspentNeedsCycleCentavos ?? 0;
@@ -242,9 +271,9 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
         payslipDeductions: _confirmedPayslip,
         savingsGoals: widget.controller.savingsGoals,
         bucketListItems: widget.controller.bucketListItems,
-        needsPct: _needsPct,
-        wantsPct: _wantsPct,
-        savingsPct: _savingsPct,
+        needsPct: 50,
+        wantsPct: 30,
+        savingsPct: 20,
         funWantsPct: _funWantsPct,
         leftoverStrategy: _leftoverStrategy,
         previousLeftoverNeedsCentavos: _previousLeftoverNeeds,
@@ -252,6 +281,9 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
         leftoverFlexibleLoanRemainingCentavos:
             _selectedLeftoverLoan?.remainingBalanceCentavos ?? 0,
         deficitCoverFromSavingsCentavos: coverCap,
+        customNeedsCentavos: _needsCentavos,
+        customFunCentavos: _funCentavos,
+        customSavingsCentavos: _savingsCentavos,
       ),
     );
   }
@@ -276,9 +308,9 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
         confirmedManualBillsAndLoans: _confirmedManual,
         confirmedPayslipDeductions: _confirmedPayslip,
         markManualBillsPaidOnStart: _markManualPaidOnStart,
-        needsPct: _needsPct,
-        wantsPct: _wantsPct,
-        savingsPct: _savingsPct,
+        needsPct: 50,
+        wantsPct: 30,
+        savingsPct: 20,
         funWantsPct: _funWantsPct,
         leftoverStrategy: _leftoverStrategy,
         leftoverFlexibleLoanId:
@@ -287,6 +319,9 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
                 : null,
         deficitCoverFromSavingsCentavos: coverAmount,
         deficitCoverGoalId: coverGoal?.id,
+        customNeedsCentavos: _needsCentavos,
+        customFunCentavos: _funCentavos,
+        customSavingsCentavos: _savingsCentavos,
       );
 
       if (mounted) {
@@ -677,91 +712,52 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
               ),
             ],
             const SizedBox(height: 12),
-            Text(
-              'Split ratio (Needs / Fun / Savings)',
-              style: theme.textTheme.labelLarge?.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
+            Builder(
+              builder: (_) {
+                final guidance = BudgetGuidance.forAvailable(
+                  availableAfterBillsCentavos: plan.allocatableRemainderCentavos,
+                  needsCentavos: _needsCentavos,
+                  funCentavos: _funCentavos,
+                  savingsCentavos: _savingsCentavos,
+                );
+                return _GuidedBudgetEditor(
+                  currencyCode: currency,
+                  guidance: guidance,
+                  needsController: _needsController,
+                  funController: _funController,
+                  savingsController: _savingsController,
+                  needsInputKey: const Key('payday-needs-input'),
+                  funInputKey: const Key('payday-fun-input'),
+                  savingsInputKey: const Key('payday-savings-input'),
+                  applyAllKey: const Key('payday-apply-503020-btn'),
+                  needsGuideChipKey: const Key('payday-guide-needs-chip'),
+                  funGuideChipKey: const Key('payday-guide-fun-chip'),
+                  savingsGuideChipKey: const Key('payday-guide-savings-chip'),
+                  summaryKey: const Key('payday-available-summary'),
+                  onChanged: () => setState(() {}),
+                  onApplyAll: () => setState(() {
+                    _needsController.text =
+                        _formatPlainInput(guidance.suggestedNeedsCentavos);
+                    _funController.text =
+                        _formatPlainInput(guidance.suggestedFunCentavos);
+                    _savingsController.text =
+                        _formatPlainInput(guidance.suggestedSavingsCentavos);
+                  }),
+                  onApplyNeeds: () => setState(
+                    () => _needsController.text =
+                        _formatPlainInput(guidance.suggestedNeedsCentavos),
+                  ),
+                  onApplyFun: () => setState(
+                    () => _funController.text =
+                        _formatPlainInput(guidance.suggestedFunCentavos),
+                  ),
+                  onApplySavings: () => setState(
+                    () => _savingsController.text =
+                        _formatPlainInput(guidance.suggestedSavingsCentavos),
+                  ),
+                );
+              },
             ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: <Widget>[
-                ChoiceChip(
-                  label: const Text('50 / 30 / 20'),
-                  selected: !_showCustomSplit &&
-                      _needsPct == 50 &&
-                      _wantsPct == 30 &&
-                      _savingsPct == 20,
-                  onSelected: (_) => setState(() {
-                    _showCustomSplit = false;
-                    _needsPct = 50;
-                    _wantsPct = 30;
-                    _savingsPct = 20;
-                  }),
-                ),
-                ChoiceChip(
-                  label: const Text('60 / 20 / 20'),
-                  selected: !_showCustomSplit &&
-                      _needsPct == 60 &&
-                      _wantsPct == 20 &&
-                      _savingsPct == 20,
-                  onSelected: (_) => setState(() {
-                    _showCustomSplit = false;
-                    _needsPct = 60;
-                    _wantsPct = 20;
-                    _savingsPct = 20;
-                  }),
-                ),
-                ChoiceChip(
-                  label: const Text('40 / 30 / 30'),
-                  selected: !_showCustomSplit &&
-                      _needsPct == 40 &&
-                      _wantsPct == 30 &&
-                      _savingsPct == 30,
-                  onSelected: (_) => setState(() {
-                    _showCustomSplit = false;
-                    _needsPct = 40;
-                    _wantsPct = 30;
-                    _savingsPct = 30;
-                  }),
-                ),
-                ChoiceChip(
-                  key: const Key('split-preset-manual'),
-                  label: const Text('70 / 30 / 0 (Manual)'),
-                  selected: !_showCustomSplit &&
-                      _needsPct == 70 &&
-                      _wantsPct == 30 &&
-                      _savingsPct == 0,
-                  onSelected: (_) => setState(() {
-                    _showCustomSplit = false;
-                    _needsPct = 70;
-                    _wantsPct = 30;
-                    _savingsPct = 0;
-                  }),
-                ),
-                ChoiceChip(
-                  key: const Key('split-preset-custom'),
-                  label: const Text('Custom'),
-                  selected: _showCustomSplit,
-                  onSelected: (_) =>
-                      setState(() => _showCustomSplit = !_showCustomSplit),
-                ),
-              ],
-            ),
-            if (_showCustomSplit) ...<Widget>[
-              const SizedBox(height: 10),
-              _CustomSplitSliders(
-                needsPct: _needsPct,
-                wantsPct: _wantsPct,
-                onChanged: (needs, wants) => setState(() {
-                  _needsPct = needs;
-                  _wantsPct = wants;
-                  _savingsPct = 100 - needs - wants;
-                }),
-              ),
-            ],
             const SizedBox(height: 10),
             Text(
               'Wants split (Fun vs Bucket list)',
@@ -876,6 +872,26 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
                       currencyCode: currency,
                     ),
                   ),
+                  if (max(
+                        0,
+                        plan.allocatableRemainderCentavos -
+                            (_needsCentavos + _funCentavos + _savingsCentavos),
+                      ) >
+                      0) ...<Widget>[
+                    const SizedBox(height: 4),
+                    _WizardRow(
+                      label: 'Available to budget later',
+                      value: CurrencyFormatter.formatCentavos(
+                        max(
+                          0,
+                          plan.allocatableRemainderCentavos -
+                              (_needsCentavos + _funCentavos + _savingsCentavos),
+                        ),
+                        currencyCode: currency,
+                      ),
+                      accent: EarnWellColors.amber,
+                    ),
+                  ],
                   if (plan.flexibleLoanPaydownCentavos > 0) ...<Widget>[
                     const SizedBox(height: 4),
                     _WizardRow(
@@ -922,88 +938,6 @@ class _PaydayWizardSheetState extends State<_PaydayWizardSheet> {
   }
 }
 
-class _CustomSplitSliders extends StatelessWidget {
-  const _CustomSplitSliders({
-    required this.needsPct,
-    required this.wantsPct,
-    required this.onChanged,
-  });
-
-  final int needsPct;
-  final int wantsPct;
-  final void Function(int needs, int wants) onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final savingsPct = 100 - needsPct - wantsPct;
-    final maxWants = (100 - needsPct).clamp(0, 100);
-    final clampedWants = wantsPct.clamp(0, maxWants);
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: theme.scaffoldBackgroundColor,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: theme.colorScheme.outline),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(
-            'Needs: $needsPct%',
-            style: theme.textTheme.bodySmall?.copyWith(
-              fontWeight: FontWeight.w600,
-              color: EarnWellColors.emerald,
-            ),
-          ),
-          Slider(
-            value: needsPct.toDouble(),
-            min: 0,
-            max: 100,
-            divisions: 20,
-            label: '$needsPct%',
-            onChanged: (v) {
-              final nextNeeds = (v / 5).round() * 5;
-              final nextWants = min(wantsPct, 100 - nextNeeds);
-              onChanged(nextNeeds, nextWants);
-            },
-          ),
-          Text(
-            'Wants / Fun: $clampedWants%',
-            style: theme.textTheme.bodySmall?.copyWith(
-              fontWeight: FontWeight.w600,
-              color: EarnWellColors.indigo,
-            ),
-          ),
-          Slider(
-            value: clampedWants.toDouble(),
-            min: 0,
-            max: maxWants == 0 ? 5 : maxWants.toDouble(),
-            divisions: maxWants == 0 ? 1 : (maxWants ~/ 5),
-            label: '$clampedWants%',
-            onChanged: maxWants == 0
-                ? null
-                : (v) {
-                    final nextWants =
-                        ((v / 5).round() * 5).clamp(0, maxWants);
-                    onChanged(needsPct, nextWants);
-                  },
-          ),
-          Text(
-            'Savings: $savingsPct%',
-            style: theme.textTheme.bodySmall?.copyWith(
-              fontWeight: FontWeight.w700,
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _EditCycleSheet extends StatefulWidget {
   const _EditCycleSheet({
     required this.controller,
@@ -1017,15 +951,187 @@ class _EditCycleSheet extends StatefulWidget {
   State<_EditCycleSheet> createState() => _EditCycleSheetState();
 }
 
+class _GuidedBudgetEditor extends StatelessWidget {
+  const _GuidedBudgetEditor({
+    required this.currencyCode,
+    required this.guidance,
+    required this.needsController,
+    required this.funController,
+    required this.savingsController,
+    required this.needsInputKey,
+    required this.funInputKey,
+    required this.savingsInputKey,
+    required this.applyAllKey,
+    required this.needsGuideChipKey,
+    required this.funGuideChipKey,
+    required this.savingsGuideChipKey,
+    required this.summaryKey,
+    required this.onChanged,
+    required this.onApplyAll,
+    required this.onApplyNeeds,
+    required this.onApplyFun,
+    required this.onApplySavings,
+  });
+
+  final String currencyCode;
+  final BudgetGuidanceSnapshot guidance;
+  final TextEditingController needsController;
+  final TextEditingController funController;
+  final TextEditingController savingsController;
+  final Key needsInputKey;
+  final Key funInputKey;
+  final Key savingsInputKey;
+  final Key applyAllKey;
+  final Key needsGuideChipKey;
+  final Key funGuideChipKey;
+  final Key savingsGuideChipKey;
+  final Key summaryKey;
+  final VoidCallback onChanged;
+  final VoidCallback onApplyAll;
+  final VoidCallback onApplyNeeds;
+  final VoidCallback onApplyFun;
+  final VoidCallback onApplySavings;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final symbol = CurrencyFormatter.symbolFor(currencyCode);
+    final isOver = guidance.overAllocatedCentavos > 0;
+    final statusAccent =
+        isOver ? EarnWellColors.amber : EarnWellColors.emerald;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(
+          'Your budget amounts (50 / 30 / 20 is only a guide)',
+          style: theme.textTheme.labelLarge?.copyWith(
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Container(
+          key: summaryKey,
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: statusAccent.withAlpha(18),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: statusAccent.withAlpha(90)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              _WizardRow(
+                label: 'Available after bills',
+                value: CurrencyFormatter.formatCentavos(
+                  guidance.availableAfterBillsCentavos,
+                  currencyCode: currencyCode,
+                ),
+              ),
+              const SizedBox(height: 4),
+              _WizardRow(
+                label: isOver
+                    ? 'Over available (advisory)'
+                    : 'Unassigned left to budget',
+                value: CurrencyFormatter.formatCentavos(
+                  isOver
+                      ? guidance.overAllocatedCentavos
+                      : guidance.unallocatedCentavos,
+                  currencyCode: currencyCode,
+                ),
+                accent: statusAccent,
+              ),
+              const SizedBox(height: 8),
+              ActionChip(
+                key: applyAllKey,
+                avatar: const Icon(Icons.auto_fix_high_outlined, size: 16),
+                label: const Text('Use 50/30/20 suggestion'),
+                onPressed: guidance.availableAfterBillsCentavos > 0
+                    ? onApplyAll
+                    : null,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          key: needsInputKey,
+          controller: needsController,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          onChanged: (_) => onChanged(),
+          decoration: InputDecoration(
+            labelText: 'Needs (daily essentials)',
+            hintText: '0 (leave blank to decide later)',
+            prefixText: '$symbol ',
+          ),
+        ),
+        const SizedBox(height: 4),
+        ActionChip(
+          key: needsGuideChipKey,
+          label: Text(
+            'Use 50% guide (${CurrencyFormatter.formatCentavos(guidance.suggestedNeedsCentavos, currencyCode: currencyCode)})',
+          ),
+          onPressed: guidance.availableAfterBillsCentavos > 0
+              ? onApplyNeeds
+              : null,
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          key: funInputKey,
+          controller: funController,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          onChanged: (_) => onChanged(),
+          decoration: InputDecoration(
+            labelText: 'Fun money (wants)',
+            hintText: '0 (leave blank to decide later)',
+            prefixText: '$symbol ',
+          ),
+        ),
+        const SizedBox(height: 4),
+        ActionChip(
+          key: funGuideChipKey,
+          label: Text(
+            'Use 30% guide (${CurrencyFormatter.formatCentavos(guidance.suggestedFunCentavos, currencyCode: currencyCode)})',
+          ),
+          onPressed:
+              guidance.availableAfterBillsCentavos > 0 ? onApplyFun : null,
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          key: savingsInputKey,
+          controller: savingsController,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          onChanged: (_) => onChanged(),
+          decoration: InputDecoration(
+            labelText: 'Savings (optional)',
+            hintText: '0 (save manually in Goals anytime)',
+            prefixText: '$symbol ',
+          ),
+        ),
+        const SizedBox(height: 4),
+        ActionChip(
+          key: savingsGuideChipKey,
+          label: Text(
+            'Use 20% guide (${CurrencyFormatter.formatCentavos(guidance.suggestedSavingsCentavos, currencyCode: currencyCode)})',
+          ),
+          onPressed: guidance.availableAfterBillsCentavos > 0
+              ? onApplySavings
+              : null,
+        ),
+      ],
+    );
+  }
+}
+
 class _EditCycleSheetState extends State<_EditCycleSheet> {
   final TextEditingController _netController = TextEditingController();
   final TextEditingController _billsController = TextEditingController();
+  final TextEditingController _needsController = TextEditingController();
+  final TextEditingController _funController = TextEditingController();
+  final TextEditingController _savingsController = TextEditingController();
 
   late String _nextPaydayDate;
-  late int _needsPct;
-  late int _wantsPct;
-  late int _savingsPct;
-  bool _showCustomSplit = false;
   bool _isSaving = false;
   String? _error;
 
@@ -1036,14 +1142,9 @@ class _EditCycleSheetState extends State<_EditCycleSheet> {
     _nextPaydayDate = cycle.nextPaydayDate;
     _netController.text = _formatInput(cycle.netIncomeCentavos);
     _billsController.text = _formatInput(cycle.billsReservedCentavos);
-    _needsPct = cycle.needsPct;
-    _wantsPct = cycle.wantsPct;
-    _savingsPct = cycle.savingsPct;
-    final matchesPreset =
-        (_needsPct == 50 && _wantsPct == 30 && _savingsPct == 20) ||
-            (_needsPct == 60 && _wantsPct == 20 && _savingsPct == 20) ||
-            (_needsPct == 70 && _wantsPct == 30 && _savingsPct == 0);
-    _showCustomSplit = !matchesPreset;
+    _needsController.text = _formatInput(cycle.needsBudgetCentavos);
+    _funController.text = _formatInput(cycle.funBudgetCentavos);
+    _savingsController.text = _formatInput(cycle.savingsBudgetCentavos);
   }
 
   String _formatInput(int centavos) =>
@@ -1053,12 +1154,21 @@ class _EditCycleSheetState extends State<_EditCycleSheet> {
   void dispose() {
     _netController.dispose();
     _billsController.dispose();
+    _needsController.dispose();
+    _funController.dispose();
+    _savingsController.dispose();
     super.dispose();
   }
 
   int get _netCentavos => CurrencyFormatter.parseCentavos(_netController.text) ?? 0;
   int get _billsCentavos =>
       CurrencyFormatter.parseCentavos(_billsController.text) ?? 0;
+  int get _needsCentavos =>
+      CurrencyFormatter.parseCentavos(_needsController.text) ?? 0;
+  int get _funCentavos =>
+      CurrencyFormatter.parseCentavos(_funController.text) ?? 0;
+  int get _savingsCentavos =>
+      CurrencyFormatter.parseCentavos(_savingsController.text) ?? 0;
 
   int get _activeManualBillsTotal => widget.controller.manualBillsAndLoans
       .where((i) => i.isActive)
@@ -1068,31 +1178,6 @@ class _EditCycleSheetState extends State<_EditCycleSheet> {
     final raw =
         TimeManila.daysBetweenYmd(widget.controller.todayYmd, _nextPaydayDate);
     return raw < 1 ? 1 : raw;
-  }
-
-  ({int needs, int wants, int savings}) _previewSplit() {
-    final remainder = max(0, _netCentavos - _billsCentavos);
-    var needs = (remainder * _needsPct) ~/ 100;
-    var wants = (remainder * _wantsPct) ~/ 100;
-    var savings = (remainder * _savingsPct) ~/ 100;
-    var rem = remainder - (needs + wants + savings);
-    while (rem > 0) {
-      if (_needsPct > 0) {
-        needs++;
-        rem--;
-        if (rem == 0) break;
-      }
-      if (_wantsPct > 0) {
-        wants++;
-        rem--;
-        if (rem == 0) break;
-      }
-      if (_savingsPct > 0) {
-        savings++;
-        rem--;
-      }
-    }
-    return (needs: needs, wants: wants, savings: savings);
   }
 
   Future<void> _save() async {
@@ -1110,9 +1195,9 @@ class _EditCycleSheetState extends State<_EditCycleSheet> {
         nextPaydayDate: _nextPaydayDate,
         netIncomeCentavos: _netCentavos,
         billsReservedCentavos: _billsCentavos,
-        needsPct: _needsPct,
-        wantsPct: _wantsPct,
-        savingsPct: _savingsPct,
+        customNeedsBudgetCentavos: _needsCentavos,
+        customFunBudgetCentavos: _funCentavos,
+        customSavingsBudgetCentavos: _savingsCentavos,
       );
       if (mounted) {
         Navigator.of(context).pop();
@@ -1140,8 +1225,16 @@ class _EditCycleSheetState extends State<_EditCycleSheet> {
     final theme = Theme.of(context);
     final currency = widget.controller.currencyCode;
     final symbol = CurrencyFormatter.symbolFor(currency);
-    final split = _previewSplit();
-    final dailyLimit = split.needs ~/ _daysLeft;
+    final cycle = widget.controller.activeCycle!;
+    final guidance = BudgetGuidance.forAvailable(
+      availableAfterBillsCentavos: max(0, _netCentavos - _billsCentavos),
+      needsCentavos: _needsCentavos,
+      funCentavos: _funCentavos,
+      bucketCentavos: cycle.bucketBudgetCentavos,
+      savingsCentavos: _savingsCentavos,
+      rolloverCentavos: cycle.rolloverCentavos,
+    );
+    final dailyLimit = _needsCentavos ~/ _daysLeft;
     final activeBillsTotal = _activeManualBillsTotal;
     final showMatchBills =
         activeBillsTotal > 0 && activeBillsTotal != _billsCentavos;
@@ -1178,7 +1271,7 @@ class _EditCycleSheetState extends State<_EditCycleSheet> {
             ),
             const SizedBox(height: 4),
             Text(
-              'Fix your next payday date, salary, bills, or split ratio without losing logged expenses.',
+              'Set your payday date, bills, and exact peso budgets without losing logged expenses.',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -1296,77 +1389,42 @@ class _EditCycleSheetState extends State<_EditCycleSheet> {
               ),
             ],
             const SizedBox(height: 12),
-            Text(
-              'Split ratio (Needs / Fun / Savings)',
-              style: theme.textTheme.labelLarge?.copyWith(
-                fontWeight: FontWeight.w600,
+            _GuidedBudgetEditor(
+              currencyCode: currency,
+              guidance: guidance,
+              needsController: _needsController,
+              funController: _funController,
+              savingsController: _savingsController,
+              needsInputKey: const Key('edit-cycle-needs-input'),
+              funInputKey: const Key('edit-cycle-fun-input'),
+              savingsInputKey: const Key('edit-cycle-savings-input'),
+              applyAllKey: const Key('edit-cycle-apply-503020-btn'),
+              needsGuideChipKey: const Key('edit-cycle-guide-needs-chip'),
+              funGuideChipKey: const Key('edit-cycle-guide-fun-chip'),
+              savingsGuideChipKey: const Key('edit-cycle-guide-savings-chip'),
+              summaryKey: const Key('edit-cycle-available-summary'),
+              onChanged: () => setState(() {}),
+              onApplyAll: () => setState(() {
+                _needsController.text =
+                    _formatInput(guidance.suggestedNeedsCentavos);
+                _funController.text =
+                    _formatInput(guidance.suggestedFunCentavos);
+                _savingsController.text =
+                    _formatInput(guidance.suggestedSavingsCentavos);
+              }),
+              onApplyNeeds: () => setState(
+                () => _needsController.text =
+                    _formatInput(guidance.suggestedNeedsCentavos),
+              ),
+              onApplyFun: () => setState(
+                () => _funController.text =
+                    _formatInput(guidance.suggestedFunCentavos),
+              ),
+              onApplySavings: () => setState(
+                () => _savingsController.text =
+                    _formatInput(guidance.suggestedSavingsCentavos),
               ),
             ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: <Widget>[
-                ChoiceChip(
-                  label: const Text('50 / 30 / 20'),
-                  selected: !_showCustomSplit &&
-                      _needsPct == 50 &&
-                      _wantsPct == 30 &&
-                      _savingsPct == 20,
-                  onSelected: (_) => setState(() {
-                    _showCustomSplit = false;
-                    _needsPct = 50;
-                    _wantsPct = 30;
-                    _savingsPct = 20;
-                  }),
-                ),
-                ChoiceChip(
-                  label: const Text('60 / 20 / 20'),
-                  selected: !_showCustomSplit &&
-                      _needsPct == 60 &&
-                      _wantsPct == 20 &&
-                      _savingsPct == 20,
-                  onSelected: (_) => setState(() {
-                    _showCustomSplit = false;
-                    _needsPct = 60;
-                    _wantsPct = 20;
-                    _savingsPct = 20;
-                  }),
-                ),
-                ChoiceChip(
-                  key: const Key('edit-cycle-preset-manual'),
-                  label: const Text('70 / 30 / 0 (Manual)'),
-                  selected: !_showCustomSplit &&
-                      _needsPct == 70 &&
-                      _wantsPct == 30 &&
-                      _savingsPct == 0,
-                  onSelected: (_) => setState(() {
-                    _showCustomSplit = false;
-                    _needsPct = 70;
-                    _wantsPct = 30;
-                    _savingsPct = 0;
-                  }),
-                ),
-                ChoiceChip(
-                  label: const Text('Custom'),
-                  selected: _showCustomSplit,
-                  onSelected: (_) =>
-                      setState(() => _showCustomSplit = !_showCustomSplit),
-                ),
-              ],
-            ),
-            if (_showCustomSplit) ...<Widget>[
-              const SizedBox(height: 10),
-              _CustomSplitSliders(
-                needsPct: _needsPct,
-                wantsPct: _wantsPct,
-                onChanged: (needs, wants) => setState(() {
-                  _needsPct = needs;
-                  _wantsPct = wants;
-                  _savingsPct = 100 - needs - wants;
-                }),
-              ),
-            ],
             const SizedBox(height: 14),
             Container(
               width: double.infinity,
@@ -1394,25 +1452,25 @@ class _EditCycleSheetState extends State<_EditCycleSheet> {
                   ),
                   const SizedBox(height: 4),
                   _WizardRow(
-                    label: 'Needs ($_needsPct%)',
+                    label: 'Needs budget',
                     value: CurrencyFormatter.formatCentavos(
-                      split.needs,
+                      _needsCentavos,
                       currencyCode: currency,
                     ),
                   ),
                   const SizedBox(height: 4),
                   _WizardRow(
-                    label: 'Fun / Wants ($_wantsPct%)',
+                    label: 'Fun money budget',
                     value: CurrencyFormatter.formatCentavos(
-                      split.wants,
+                      _funCentavos,
                       currencyCode: currency,
                     ),
                   ),
                   const SizedBox(height: 4),
                   _WizardRow(
-                    label: 'Savings ($_savingsPct%)',
+                    label: 'Savings budget',
                     value: CurrencyFormatter.formatCentavos(
-                      split.savings,
+                      _savingsCentavos,
                       currencyCode: currency,
                     ),
                   ),
@@ -1430,6 +1488,239 @@ class _EditCycleSheetState extends State<_EditCycleSheet> {
                   child: Text(
                     _isSaving ? 'Saving...' : 'Save cycle changes',
                   ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AssignAvailableCashSheet extends StatefulWidget {
+  const _AssignAvailableCashSheet({
+    required this.controller,
+    required this.parentMessenger,
+  });
+
+  final EarnWellController controller;
+  final ScaffoldMessengerState parentMessenger;
+
+  @override
+  State<_AssignAvailableCashSheet> createState() =>
+      _AssignAvailableCashSheetState();
+}
+
+class _AssignAvailableCashSheetState extends State<_AssignAvailableCashSheet> {
+  final TextEditingController _amountController = TextEditingController();
+  AssignCashTarget _target = AssignCashTarget.needs;
+  bool _isSaving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _amountController.dispose();
+    super.dispose();
+  }
+
+  String _formatInput(int centavos) =>
+      (centavos / 100).toStringAsFixed(centavos % 100 == 0 ? 0 : 2);
+
+  Future<void> _submit() async {
+    final amount = CurrencyFormatter.parseCentavos(_amountController.text);
+    if (amount == null || amount <= 0) {
+      setState(() => _error = 'Enter an amount greater than zero.');
+      return;
+    }
+    if (_isSaving) return;
+    setState(() {
+      _isSaving = true;
+      _error = null;
+    });
+    try {
+      await widget.controller.assignAvailableCash(
+        target: _target,
+        amountCentavos: amount,
+      );
+      if (mounted) {
+        Navigator.of(context).pop();
+      }
+      final label = switch (_target) {
+        AssignCashTarget.needs => 'Needs',
+        AssignCashTarget.funMoney => 'Fun money',
+        AssignCashTarget.savings => 'Savings',
+      };
+      widget.parentMessenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Assigned ${CurrencyFormatter.formatCentavos(amount, currencyCode: widget.controller.currencyCode)} to $label.',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isSaving = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final currency = widget.controller.currencyCode;
+    final symbol = CurrencyFormatter.symbolFor(currency);
+    final cycle = widget.controller.activeCycle!;
+    final guidance = BudgetGuidance.forCycle(cycle);
+    final unallocated = guidance.unallocatedCentavos;
+
+    final currentBudget = switch (_target) {
+      AssignCashTarget.needs => cycle.needsBudgetCentavos,
+      AssignCashTarget.funMoney => cycle.funBudgetCentavos,
+      AssignCashTarget.savings => cycle.savingsBudgetCentavos,
+    };
+    final suggestedBudget = switch (_target) {
+      AssignCashTarget.needs => guidance.suggestedNeedsCentavos,
+      AssignCashTarget.funMoney => guidance.suggestedFunCentavos,
+      AssignCashTarget.savings => guidance.suggestedSavingsCentavos,
+    };
+    final guidePctLabel = switch (_target) {
+      AssignCashTarget.needs => '50%',
+      AssignCashTarget.funMoney => '30%',
+      AssignCashTarget.savings => '20%',
+    };
+    final gapToGuide = max(0, suggestedBudget - currentBudget);
+
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          16,
+          20,
+          24 + MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.outline,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'Assign available cash',
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Available to budget: ${CurrencyFormatter.formatCentavos(unallocated, currencyCode: currency)}',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: EarnWellColors.amber,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              children: <Widget>[
+                ChoiceChip(
+                  key: const Key('assign-target-needs'),
+                  label: const Text('Needs'),
+                  selected: _target == AssignCashTarget.needs,
+                  onSelected: (_) => setState(() {
+                    _target = AssignCashTarget.needs;
+                    _error = null;
+                  }),
+                ),
+                ChoiceChip(
+                  key: const Key('assign-target-fun'),
+                  label: const Text('Fun money'),
+                  selected: _target == AssignCashTarget.funMoney,
+                  onSelected: (_) => setState(() {
+                    _target = AssignCashTarget.funMoney;
+                    _error = null;
+                  }),
+                ),
+                ChoiceChip(
+                  key: const Key('assign-target-savings'),
+                  label: const Text('Savings'),
+                  selected: _target == AssignCashTarget.savings,
+                  onSelected: (_) => setState(() {
+                    _target = AssignCashTarget.savings;
+                    _error = null;
+                  }),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Current: ${CurrencyFormatter.formatCentavos(currentBudget, currencyCode: currency)} · $guidePctLabel guide: ${CurrencyFormatter.formatCentavos(suggestedBudget, currencyCode: currency)}',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              key: const Key('assign-amount-input'),
+              controller: _amountController,
+              autofocus: true,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              onChanged: (_) => setState(() => _error = null),
+              decoration: InputDecoration(
+                labelText: 'Amount to assign',
+                prefixText: '$symbol ',
+                errorText: _error,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: <Widget>[
+                if (gapToGuide > 0)
+                  ActionChip(
+                    key: const Key('assign-fill-guide-chip'),
+                    label: Text(
+                      'Fill to guide (+${CurrencyFormatter.formatCentavos(gapToGuide, currencyCode: currency)})',
+                    ),
+                    onPressed: () => setState(() {
+                      _amountController.text = _formatInput(gapToGuide);
+                      _error = null;
+                    }),
+                  ),
+                if (unallocated > 0)
+                  ActionChip(
+                    key: const Key('assign-all-chip'),
+                    label: Text(
+                      'Assign all (${CurrencyFormatter.formatCentavos(unallocated, currencyCode: currency)})',
+                    ),
+                    onPressed: () => setState(() {
+                      _amountController.text = _formatInput(unallocated);
+                      _error = null;
+                    }),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                key: const Key('assign-confirm-btn'),
+                onPressed: _isSaving ? null : _submit,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  child: Text(_isSaving ? 'Assigning...' : 'Assign'),
                 ),
               ),
             ),
